@@ -227,9 +227,41 @@ async def test_nach_mitternacht_mit_abfahrt_heute_laedt_sanft_statt_now(hass, co
     t = _targets(c, _at(0, 5))
     assert (t["modus"], t["nachladen_status"]) == ("minpv", "sofort_sanft")
     assert t["frist_quelle"] == "fallback"
-    # mittags (Abfahrt erst morgen) bleibt der Tagesschutz: weiter "now"
+    # mittags (Sonne oben, Abfahrt erst morgen) bleibt der Tagesschutz: weiter "now"
+    hass.states.async_set("sun.sun", "above_horizon", {"next_setting": "2026-10-14T16:38:00+00:00"})
     t = _targets(c, _at(12))
     assert (t["modus"], t["nachladen_status"]) == ("now", "sofort_zu_langsam")
+
+
+async def test_abends_mit_abfahrt_erst_morgen_laedt_sanft_statt_now(hass, coordinators):
+    # Bericht 2026-11-28: 20:01, Sonne unten, SoC 18 %, Abfahrt morgen 09:21 (13 h): "now" mit 10 kW wegen
+    # "sofort_zu_langsam", weil der kurze 2-h-Horizont des Tagesschutzes auch abends galt. Abends wird das Auto
+    # heute nicht mehr gebraucht: Horizont bis zur Abfahrt (max. 8 h) -> sanft (minpv), solange es reicht.
+    c, _ = await _coord(hass, coordinators, "sn17b", soc=20.0, sun="below_horizon")  # 10 kWh, Defizit 6 kWh
+    t = _targets(c, _at(20, 0))
+    assert (t["modus"], t["nachladen_status"]) == ("minpv", "sofort_sanft")
+    # reicht der Mindeststrom bis zur Abfahrt nicht (Defizit riesig), bleibt es bei "now"
+    c2, _ = await _coord(hass, coordinators, "sn17c", soc=0.0, sun="below_horizon")  # 0 kWh, Defizit 15+ kWh
+    t = _targets(c2, _at(23, 30))
+    assert t["modus"] == "now"
+
+
+async def test_abends_haltezeit_aus_dem_tagesschutz_wird_neu_bewertet(hass, coordinators):
+    # Die Haltezeit "sofort_zu_langsam" wurde tagsueber (kurzer 2-h-Horizont) gesetzt bzw. stammt aus einer
+    # aelteren Version (kein "lang"): am Abend gilt der lange Horizont, also neu rechnen statt "now" festzuhalten.
+    c, _ = await _coord(hass, coordinators, "sn17d", soc=20.0, sun="below_horizon")  # 10 kWh, Defizit 6 kWh
+    c.data["evcc_now_halt"] = {"grund": "sofort_zu_langsam", "ts": 1.0, "frist": None}
+    t = _targets(c, _at(20, 0))
+    assert (t["modus"], t["nachladen_status"], t["nachladen_halt"]) == ("minpv", "sofort_sanft", None)
+    # unter dem langen Horizont gesetzt ("lang": True) bleibt die Haltezeit gegen Flattern bestehen
+    c.data["evcc_now_halt"] = {"grund": "sofort_zu_langsam", "ts": 1.0, "frist": None, "lang": True}
+    t = _targets(c, _at(20, 0))
+    assert (t["modus"], t["nachladen_halt"]) == ("now", "sofort_zu_langsam")
+    # tagsueber (Sonne oben) bleibt die Haltezeit wie bisher
+    hass.states.async_set("sun.sun", "above_horizon", {"next_setting": "2026-10-14T16:38:00+00:00"})
+    c.data["evcc_now_halt"] = {"grund": "sofort_zu_langsam", "ts": 1.0, "frist": None}
+    t = _targets(c, _at(12, 0))
+    assert (t["modus"], t["nachladen_halt"]) == ("now", "sofort_zu_langsam")
 
 
 async def test_sanftes_laden_ziel_nicht_unter_dem_bedarf_trotz_kleinem_maximum(hass, coordinators):
