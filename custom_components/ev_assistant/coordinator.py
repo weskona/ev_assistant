@@ -7310,6 +7310,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
             "nachladen_status": nachladen["status"],
             "nachladen_grund": nachladen["grund"],
             "nachladen_halt": nachladen["halt"],
+            "nachladen_horizont_lang": nachladen["horizont_lang"],
             "nachladen_ab": nachladen["nachladen_ab"],
             "abfahrt_frist": nachladen["abfahrt_frist"],
             "frist_quelle": nachladen["frist_quelle"],
@@ -7712,6 +7713,18 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
             EVCC_TOMORROW_NEED_FALLBACK_HOUR,
         )
 
+    def _abend_ohne_tagesbedarf(self) -> bool:
+        """Abend (Sonne unten, nicht vor 12 Uhr; ohne Sonnenstand ab 18 Uhr): das Auto wird heute nicht mehr
+        gebraucht, der kurze Tagesschutz-Horizont von evcc_now_entschaerfen() gilt dann nicht mehr. Ruft die
+        Engine-Regel direkt auf (nicht _tomorrow_need_due()), damit der Horizont unabhaengig davon bleibt, wie
+        das Soll (min_kwh) gezaehlt wird."""
+        return tomorrow_need_due(
+            self._sun_below_horizon(),
+            self._local_hour(),
+            EVCC_TOMORROW_NEED_EARLIEST_HOUR,
+            EVCC_TOMORROW_NEED_FALLBACK_HOUR,
+        )
+
     def _sun_below_horizon(self) -> Optional[bool]:
         """sun.sun: True = Sonne unten, False = oben, None bei fehlender/
         unknown/unavailable Entitaet (zaehlt als "Tor offen", nie als now)."""
@@ -7772,9 +7785,14 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         # Haltezeit "frist" merkt sich ihre Frist (siehe engine.halt_frist_gilt()):
         # neu schreiben, wenn der Grund wechselt ODER dieselbe Haltezeit zu einer
         # neuen Frist gehoert (Frist abgelaufen/naechster Tag, "now" aber weiter noetig).
-        if halt != alt_halt or (halt == "frist" and alt.get("frist") != frist):
+        lang = bool(targets.get("nachladen_horizont_lang"))
+        if (
+            halt != alt_halt
+            or (halt == "frist" and alt.get("frist") != frist)
+            or (halt == "sofort_zu_langsam" and bool(alt.get("lang")) != lang)
+        ):
             self.data["evcc_now_halt"] = (
-                {"grund": halt, "ts": dt_util.utcnow().timestamp(), "frist": frist} if halt else None
+                {"grund": halt, "ts": dt_util.utcnow().timestamp(), "frist": frist, "lang": lang} if halt else None
             )
             self._save_soon()
         quelle = targets.get("frist_quelle")
@@ -7815,7 +7833,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         res = {
             "modus": base_mode, "grund": None, "halt": None, "status": None, "entschaerft": False,
             "sofort_kwh": None, "sofort_km": None, "nachladen_ab": None, "abfahrt_frist": None,
-            "frist_quelle": None,
+            "frist_quelle": None, "horizont_lang": False,
         }
         if not self._opt(CONF_EVCC_SOFT_RECHARGE_ENABLED, DEFAULT_EVCC_SOFT_RECHARGE_ENABLED):
             return res
@@ -7830,6 +7848,13 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         max_power_kw = self._evcc_max_charge_power_kw()
         p_now_kw = max_power_kw * EVCC_NOW_POWER_FACTOR if max_power_kw else None
         halt_rec = self.data.get("evcc_now_halt") or {}
+        abfahrt_heute = deadline is not None and (deadline.date() == now.date() or self._abend_ohne_tagesbedarf())
+        res["horizont_lang"] = abfahrt_heute
+        halt = halt_rec.get("grund")
+        if halt == "sofort_zu_langsam" and abfahrt_heute and not halt_rec.get("lang"):
+            # Haltezeit stammt aus dem kurzen Tagesschutz-Horizont (2 h), jetzt gilt der lange (bis zur
+            # Abfahrt, max. 8 h, z.B. am Abend): neu rechnen statt "now" festzuhalten.
+            halt = None
         halt_frist_gueltig = halt_frist_gilt(dt_util.parse_datetime(str(halt_rec.get("frist") or "")), deadline, now)
         out = evcc_now_entschaerfen(
             base_mode, available, sofort_kwh, min_kwh, below,
@@ -7837,9 +7862,11 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
             self._evcc_min_charge_power_kw(),
             reserve_h=EVCC_NACHLADEN_RESERVE_H, sofort_horizont_h=EVCC_SOFORT_HORIZON_H,
             sofort_horizont_max_h=EVCC_SOFORT_HORIZON_MAX_H,
-            abfahrt_heute=deadline is not None and deadline.date() == now.date(),
+            # Abfahrt "heute" ODER es ist Abend: dann wird das Auto heute nicht mehr gebraucht und der
+            # Horizont reicht bis zur (morgigen) Abfahrt (hoechstens EVCC_SOFORT_HORIZON_MAX_H).
+            abfahrt_heute=abfahrt_heute,
             p_now_kw=p_now_kw,
-            halt=halt_rec.get("grund"),
+            halt=halt,
             halt_frist_gueltig=halt_frist_gueltig,
         )
         res.update(modus=out["modus"], grund=out["grund"], halt=out["halt"])

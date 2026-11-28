@@ -2,6 +2,12 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [0.99.93] - 2026-11-28
+
+### Fixed
+
+- **In the evening the soft recharge no longer jumps to `now` (full power) when the next departure is only tomorrow.** The 2-hour limit of the daytime protection ("the car may still be needed today", `sofort_zu_langsam`) also applied after sunset: on 2026-11-28 at 20:01 (SoC 18 %, departure the next day 09:21, 13 h away) the missing 6.5 kWh up to the buffer could not be charged at minimum power within 2 h, so the car charged at 10 kW. In the evening (sun below the horizon and not before 12:00, without a sun state from 18:00 - the same rule as for tomorrow's need) the time until the next departure now counts (at most 8 hours), exactly like after midnight with a departure today. The car charges softly (`minpv`, `sofort_sanft`) as long as the minimum power reaches the need in time, only if not it stays at `now`. A "now" that the daytime protection already held is re-evaluated once when the evening horizon applies (the hold now remembers which horizon it was set under: new key `lang` inside the persisted `evcc_now_halt`; a hold from an older version has none and is re-evaluated once). During the day (sun up) nothing changes.
+
 ## [0.99.92] - 2026-11-24
 
 ### Changed
