@@ -3617,6 +3617,111 @@ def parse_evcc_timestamp(value) -> Optional[float]:
         return None
 
 
+# Ein offener evcc-Session-Zwischenstand gehoert nur dann zur selben Session wie
+# der vorige Eintrag, wenn nicht mehr als so viele Sekunden dazwischen liegen
+# (Ladepause ueber Nacht bei angestecktem Auto ist moeglich).
+HOME_SESSION_CONTINUE_MAX_GAP_S = 12 * 3600.0
+# Toleranz beim Zuordnen eines Eintrags zum Zeitfenster einer evcc-Session.
+HOME_SESSION_WINDOW_SLACK_S = 600.0
+
+
+def _home_rec_number(rec: dict, key: str) -> Optional[float]:
+    value = rec.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def home_session_continues(prev: Optional[dict], rec: dict, max_gap_s: float = HOME_SESSION_CONTINUE_MAX_GAP_S) -> bool:
+    """True, wenn `rec` ein neuerer Zwischenstand DERSELBEN evcc-Session wie
+    `prev` ist und `prev` darum ersetzt werden soll, statt als weiterer Eintrag
+    zu zaehlen. Grund: evccs "sessionEnergy"/"sessionPrice" sind kumulativ ueber
+    die ganze Session (sie endet erst beim Abstecken), _set_home() schreibt aber
+    bei JEDEM Leistungsabfall unter die Schwelle einen Eintrag -- ein Auto, das
+    beim sanften Laden mehrfach pausiert, ergab so mehrere Eintraege mit
+    wachsenden Zwischenstaenden, die kosten_gesamt, Solaranteil und kWh-Summe
+    der Heimladung mehrfach zaehlten.
+
+    Gleiche Session, wenn: `prev` als offen markiert ist ("offen": das
+    Fahrzeug war beim Schreiben noch angesteckt), `rec` an dem Stand
+    weitermacht, an dem `prev` aufhoerte ("ab_kwh": sessionEnergy beim Start
+    des Abschnitts, innerhalb 0,15 kWh von prev["kwh"]; beginnt evcc dagegen
+    eine NEUE Session, steht dort ein Wert nahe 0, auch wenn die neue Session
+    spaeter groesser wird als die vorige), kWh (und Kosten, wenn beide bekannt)
+    nicht gesunken sind und hoechstens `max_gap_s` Sekunden dazwischen liegen.
+    Fehlt "ab_kwh" oder die Marke (Altbestand, Abstecken, Neustart mitten in
+    der Session), wird nichts ersetzt: lieber ein Duplikat als ein verlorener
+    Eintrag."""
+    if not isinstance(prev, dict) or not prev.get("offen"):
+        return False
+    prev_kwh, kwh = _home_rec_number(prev, "kwh"), _home_rec_number(rec, "kwh")
+    if prev_kwh is None or kwh is None or kwh < prev_kwh - 0.005:
+        return False
+    start_kwh = _home_rec_number(rec, "ab_kwh")
+    if start_kwh is None or abs(start_kwh - prev_kwh) > 0.15:
+        return False
+    prev_cost, cost = _home_rec_number(prev, "kosten"), _home_rec_number(rec, "kosten")
+    if prev_cost is not None and cost is not None and cost < prev_cost - 0.005:
+        return False
+    prev_ts, ts = _home_rec_number(prev, "ts"), _home_rec_number(rec, "ts")
+    if prev_ts is None or ts is None or ts < prev_ts or ts - prev_ts > max_gap_s:
+        return False
+    return True
+
+
+def collapse_home_sessions_by_evcc(
+    records: list,
+    evcc_sessions: list,
+    vehicle: Optional[str] = None,
+    slack_s: float = HOME_SESSION_WINDOW_SLACK_S,
+) -> tuple[list, int]:
+    """Bereinigt den Bestand von "home_sessions" (siehe home_session_continues()):
+    Eintraege, deren Zeitstempel in das Zeitfenster DERSELBEN evcc-Session
+    fallen (aus evccs eigenem Ladelogbuch, `created` bis `finished`, eine noch
+    laufende Session hat die Go-Nullzeit), sind Zwischenstaende dieser einen
+    Session -- es bleibt je Session nur der juengste (hoechste kumulative Wert).
+    Die Zuordnung ueber evccs echte Sessions statt ueber eine Groessen-Heuristik
+    legt keine zwei verschiedenen Sessions zusammen. Eintraege ohne passende
+    evcc-Session (z.B. aus der Schaetzung ohne evcc, oder aus einem gekuerzten
+    Logbuch) bleiben unveraendert. `vehicle` beschraenkt auf die Sessions
+    dieses Fahrzeugs (None: alle). Die Reihenfolge der Liste bleibt erhalten.
+    Rueckgabe: (neue Liste, Zahl der entfernten Eintraege)."""
+    windows = []
+    for idx, session in enumerate(evcc_sessions or []):
+        if not isinstance(session, dict):
+            continue
+        if vehicle and session.get("vehicle") != vehicle:
+            continue
+        created = parse_evcc_timestamp(session.get("created"))
+        if created is None or created <= 0:
+            continue
+        finished = parse_evcc_timestamp(session.get("finished"))
+        end = float("inf") if finished is None or finished <= 0 else finished
+        windows.append((created, end, idx))
+    if not windows:
+        return list(records or []), 0
+    windows.sort()
+    keep_ts: dict = {}   # evcc-Session-Index -> Index des juengsten Eintrags
+    owner: dict = {}     # Eintrags-Index -> evcc-Session-Index
+    for rec_idx, rec in enumerate(records or []):
+        ts = _home_rec_number(rec, "ts") if isinstance(rec, dict) else None
+        if ts is None:
+            continue
+        match = None
+        for created, end, sess_idx in windows:
+            if created - slack_s <= ts <= end + slack_s:
+                match = sess_idx   # spaeteste passende Session (windows ist nach created sortiert)
+        if match is None:
+            continue
+        owner[rec_idx] = match
+        best = keep_ts.get(match)
+        if best is None or ts >= (_home_rec_number(records[best], "ts") or 0.0):
+            keep_ts[match] = rec_idx
+    drop = {rec_idx for rec_idx, sess_idx in owner.items() if keep_ts.get(sess_idx) != rec_idx}
+    result = [rec for rec_idx, rec in enumerate(records) if rec_idx not in drop]
+    return result, len(drop)
+
+
 def _session_number(session: dict, key: str) -> float:
     value = session.get(key, 0)
     if isinstance(value, bool) or not isinstance(value, (int, float)):

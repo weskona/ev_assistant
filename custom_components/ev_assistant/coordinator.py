@@ -245,6 +245,7 @@ from .engine import (
     charges_sum_in_period,
     charging_location_breakdown,
     clamp_weekday_contribution,
+    collapse_home_sessions_by_evcc,
     consumption_by_temp_bucket_from_totals,
     deduct_weekday_day,
     departure_from_state,
@@ -258,6 +259,7 @@ from .engine import (
     halt_frist_gilt,
     home_capacity_sample,
     home_charging_tick_split,
+    home_session_continues,
     home_session_solar_and_cost,
     house_weekday_usage_profile,
     intervals_contain,
@@ -489,6 +491,9 @@ def _empty_data() -> dict:
         "home_sessions_wh_migrated": False,
         "period_baselines_split_migrated": False,
         "home_sessions_generic_repaired": False,
+        # Einmalige Bereinigung mehrfach gezaehlter evcc-Zwischenstaende in home_sessions
+        # (siehe _repair_home_sessions_duplicates()).
+        "home_sessions_dedup_repaired": False,
         # Fahrzeugschluessel, fuer die der Erstlauf von _accumulate_home_sessions()
         # (Migration/Baseline-Reparatur) bereits gelaufen ist.
         "home_acc_seeded": [],
@@ -642,6 +647,9 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         # Anzeige auch OHNE vollstaendige Sensor-Ausstattung fuer die
         # Schaetzung sinnvoll ist.
         self._home_session_start_ts: Optional[float] = None
+        # sessionEnergy (kWh) des evcc-Loadpoints beim Start des laufenden Lade-Abschnitts
+        # (siehe _set_home()/engine.home_session_continues()); None = unbekannt.
+        self._home_segment_start_kwh: Optional[float] = None
         # Roher home_entity-Zahlenwert (kW), FALLS es sich um eine Leistungs-
         # Entitaet handelt (siehe _set_home()) -- None bei einem reinen
         # Text-/Boolean-Signal (z.B. Status-Text "charging" oder ein
@@ -1870,6 +1878,8 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         self._evcc_session_sums = aggregate_sessions_by_vehicle(sessions)
         if sessions:
             self._accumulate_home_sessions(sessions)
+            if self._evcc_client.last_sessions_ok is not False:
+                self._repair_home_sessions_duplicates(sessions)
             self._update_kwh_periods()
             self._update_cost_periods()
             self.async_set_updated_data(self.data)
@@ -2911,6 +2921,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         self._home_deferred_was = None
         if not was_home and self._home:
             self._home_session_start_ts = time.time()
+            self._home_segment_start_kwh = wh_to_kwh(self._evcc_session_value("sessionEnergy"))
             self._calibrator.start(self._soc, self._wallbox_energy)
             self._capacity_anchor_soc = self._soc
             self._capacity_anchor_wallbox_kwh = self._wallbox_energy
@@ -2990,6 +3001,17 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
                 kosten = self._evcc_session_value("sessionPrice")
                 if kosten is not None:
                     session_rec["kosten"] = round(kosten, 2)
+                # Noch angesteckt: die evcc-Session laeuft weiter, sessionEnergy/
+                # sessionPrice sind nur ein Zwischenstand -- ein spaeterer Eintrag
+                # derselben Session ersetzt diesen (siehe _record_home_session()).
+                loadpoint = self._current_loadpoint()
+                if loadpoint is not None and loadpoint.get("connected"):
+                    session_rec["offen"] = True
+                # Stand von sessionEnergy beim START dieses Abschnitts: setzt er den
+                # vorigen Eintrag fort (gleiche kumulative Session), oder hat evcc
+                # inzwischen eine NEUE Session begonnen (Wert nahe 0)?
+                if self._home_segment_start_kwh is not None:
+                    session_rec["ab_kwh"] = round(self._home_segment_start_kwh, 3)
                 self.hass.async_create_task(self._record_home_session(session_rec))
             # Die gerade beendete Session ist jetzt Teil von evccs
             # /api/sessions -- sofort neu aggregieren statt bis zum
@@ -4207,7 +4229,12 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         Stichproben -- der Lebenszeit-Solaranteil/die Lebenszeit-Kosten
         interessieren, nicht nur ein rollierender Trend."""
         sessions = list(self.data.get("home_sessions") or [])
-        sessions.insert(0, rec)
+        if sessions and home_session_continues(sessions[0], rec):
+            # Weiterer Zwischenstand derselben evcc-Session (kumulativ): den
+            # vorigen Eintrag ersetzen, damit die Session nur einmal zaehlt.
+            sessions[0] = rec
+        else:
+            sessions.insert(0, rec)
         self.data["home_sessions"] = sessions
         self._home_capacity_version += 1
         self._save_soon()
@@ -5352,6 +5379,43 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         if not entry or "prev" not in entry:
             return None
         return round(entry["prev"] + self._external_period_sum("kwh", period, previous=True), 2)
+
+    def _repair_home_sessions_duplicates(self, evcc_sessions: list) -> bool:
+        """Einmalige Bereinigung (0.99.94): bis dahin schrieb _set_home() bei JEDEM
+        Leistungsabfall unter die Schwelle einen Eintrag mit evccs kumulativem
+        sessionEnergy/sessionPrice -- eine Session mit mehreren Ladepausen stand
+        mehrfach in home_sessions und zaehlte in kosten_gesamt, Solaranteil und
+        kWh-Summe mehrfach (Beobachtung 2026-12-06: 308 Eintraege, 1443 kWh, bei
+        67 echten Sessions und 432 kWh im Zaehler). Die Eintraege werden anhand
+        der echten evcc-Sessions (Zeitfenster) je Session auf den juengsten
+        Stand zusammengefasst (siehe engine.collapse_home_sessions_by_evcc());
+        eine Sicherung der alten Liste bleibt in "home_sessions_vor_bereinigung".
+        Laeuft erst, wenn evccs Ladelogbuch erfolgreich geholt wurde und nicht
+        leer ist, sonst wuerde ein Netzwerkfehler faelschlich als "nichts zu
+        tun" gelten; erst dann wird das Flag gesetzt. True, wenn die Liste
+        geaendert wurde."""
+        if self.data.get("home_sessions_dedup_repaired") or not evcc_sessions:
+            return False
+        records = list(self.data.get("home_sessions") or [])
+        cleaned, removed = collapse_home_sessions_by_evcc(records, evcc_sessions, self._evcc_vehicle_key())
+        self.data["home_sessions_dedup_repaired"] = True
+        if removed <= 0:
+            return True
+        def _sums(items: list) -> tuple:
+            kwh = sum(r.get("kwh", 0.0) for r in items if isinstance(r.get("kwh"), (int, float)))
+            cost = sum(r.get("kosten", 0.0) for r in items if isinstance(r.get("kosten"), (int, float)))
+            return round(kwh, 1), round(cost, 2)
+        before, after = _sums(records), _sums(cleaned)
+        self.data["home_sessions_vor_bereinigung"] = records
+        self.data["home_sessions"] = cleaned
+        self._home_capacity_version += 1
+        self._log_event(
+            "home_sessions_bereinigt",
+            f"Heimlade-Sessions: {removed} mehrfach gezaehlte Zwischenstaende entfernt "
+            f"({len(records)} -> {len(cleaned)} Eintraege, {before[0]} -> {after[0]} kWh, "
+            f"Kosten {before[1]} -> {after[1]} EUR); alte Liste in home_sessions_vor_bereinigung gesichert",
+        )
+        return True
 
     def _repair_generic_home_sessions_kwh(self) -> bool:
         """Einmalige Reparatur (0.99.31): _migrate_home_sessions_wh() (0.99.27)

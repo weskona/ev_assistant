@@ -21,6 +21,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
 
 
 class PendingBinarySensor(EvAssistantEntity, BinarySensorEntity):
+    # Die Liste der offenen Eintraege waechst, solange nichts bestaetigt wird,
+    # und sprengt die 16-KB-Grenze der Recorder-Attribute (dann verwirft der
+    # Recorder den ganzen Datensatz und warnt bei jeder Aenderung). Der Live-
+    # Zustand behaelt die Liste, nur die Historie nicht.
+    _unrecorded_attributes = frozenset({"offene_ladungen"})
     _attr_translation_key = "pending"
     _attr_icon = "mdi:bell-ring"
     # force_update: is_on bleibt oft gleich, waehrend sich nur Attribute
@@ -51,6 +56,11 @@ class PendingBinarySensor(EvAssistantEntity, BinarySensorEntity):
 
 class TripPendingBinarySensor(EvAssistantEntity, BinarySensorEntity):
     """Analog PendingBinarySensor, aber fuer offene (unbestaetigte) Fahrten."""
+    # Die Liste der offenen Eintraege waechst, solange nichts bestaetigt wird,
+    # und sprengt die 16-KB-Grenze der Recorder-Attribute (dann verwirft der
+    # Recorder den ganzen Datensatz und warnt bei jeder Aenderung). Der Live-
+    # Zustand behaelt die Liste, nur die Historie nicht.
+    _unrecorded_attributes = frozenset({"offene_fahrten"})
 
     _attr_translation_key = "trip_pending"
     _attr_icon = "mdi:map-marker-distance"

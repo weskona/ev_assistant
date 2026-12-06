@@ -97,6 +97,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
 
 
 class PendingEstimateSensor(EvAssistantEntity, SensorEntity):
+    # Die Liste der offenen Eintraege waechst, solange nichts bestaetigt wird,
+    # und sprengt die 16-KB-Grenze der Recorder-Attribute (dann verwirft der
+    # Recorder den ganzen Datensatz und warnt bei jeder Aenderung). Der Live-
+    # Zustand behaelt die Liste, nur die Historie nicht.
+    _unrecorded_attributes = frozenset({"offene_ladungen"})
     _attr_translation_key = "pending_estimate"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_icon = "mdi:help-circle-outline"
@@ -730,6 +735,8 @@ class PendingTripSensor(EvAssistantEntity, SensorEntity):
     analog PendingEstimateSensor fuer Fremdladungen."""
 
     _attr_translation_key = "trip_pending_estimate"
+    # Siehe PendingEstimateSensor: die wachsende Liste gehoert nicht in den Recorder.
+    _unrecorded_attributes = frozenset({"offene_fahrten"})
     _attr_native_unit_of_measurement = UnitOfLength.KILOMETERS
     _attr_icon = "mdi:map-marker-path"
     _attr_force_update = True
