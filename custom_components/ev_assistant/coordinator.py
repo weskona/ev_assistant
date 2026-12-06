@@ -647,6 +647,9 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         # Anzeige auch OHNE vollstaendige Sensor-Ausstattung fuer die
         # Schaetzung sinnvoll ist.
         self._home_session_start_ts: Optional[float] = None
+        # sessionEnergy (kWh) des evcc-Loadpoints beim Start des laufenden Lade-Abschnitts
+        # (siehe _set_home()/engine.home_session_continues()); None = unbekannt.
+        self._home_segment_start_kwh: Optional[float] = None
         # Roher home_entity-Zahlenwert (kW), FALLS es sich um eine Leistungs-
         # Entitaet handelt (siehe _set_home()) -- None bei einem reinen
         # Text-/Boolean-Signal (z.B. Status-Text "charging" oder ein
@@ -2918,6 +2921,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         self._home_deferred_was = None
         if not was_home and self._home:
             self._home_session_start_ts = time.time()
+            self._home_segment_start_kwh = wh_to_kwh(self._evcc_session_value("sessionEnergy"))
             self._calibrator.start(self._soc, self._wallbox_energy)
             self._capacity_anchor_soc = self._soc
             self._capacity_anchor_wallbox_kwh = self._wallbox_energy
@@ -3003,6 +3007,11 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
                 loadpoint = self._current_loadpoint()
                 if loadpoint is not None and loadpoint.get("connected"):
                     session_rec["offen"] = True
+                # Stand von sessionEnergy beim START dieses Abschnitts: setzt er den
+                # vorigen Eintrag fort (gleiche kumulative Session), oder hat evcc
+                # inzwischen eine NEUE Session begonnen (Wert nahe 0)?
+                if self._home_segment_start_kwh is not None:
+                    session_rec["ab_kwh"] = round(self._home_segment_start_kwh, 3)
                 self.hass.async_create_task(self._record_home_session(session_rec))
             # Die gerade beendete Session ist jetzt Teil von evccs
             # /api/sessions -- sofort neu aggregieren statt bis zum

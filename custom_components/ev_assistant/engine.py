@@ -3643,13 +3643,22 @@ def home_session_continues(prev: Optional[dict], rec: dict, max_gap_s: float = H
     der Heimladung mehrfach zaehlten.
 
     Gleiche Session, wenn: `prev` als offen markiert ist ("offen": das
-    Fahrzeug war beim Schreiben noch angesteckt), kWh (und Kosten, wenn beide
-    bekannt) nicht gesunken sind und hoechstens `max_gap_s` Sekunden dazwischen
-    liegen. Ein Eintrag ohne Marke (Altbestand, Abstecken) wird nie ersetzt."""
+    Fahrzeug war beim Schreiben noch angesteckt), `rec` an dem Stand
+    weitermacht, an dem `prev` aufhoerte ("ab_kwh": sessionEnergy beim Start
+    des Abschnitts, innerhalb 0,15 kWh von prev["kwh"]; beginnt evcc dagegen
+    eine NEUE Session, steht dort ein Wert nahe 0, auch wenn die neue Session
+    spaeter groesser wird als die vorige), kWh (und Kosten, wenn beide bekannt)
+    nicht gesunken sind und hoechstens `max_gap_s` Sekunden dazwischen liegen.
+    Fehlt "ab_kwh" oder die Marke (Altbestand, Abstecken, Neustart mitten in
+    der Session), wird nichts ersetzt: lieber ein Duplikat als ein verlorener
+    Eintrag."""
     if not isinstance(prev, dict) or not prev.get("offen"):
         return False
     prev_kwh, kwh = _home_rec_number(prev, "kwh"), _home_rec_number(rec, "kwh")
     if prev_kwh is None or kwh is None or kwh < prev_kwh - 0.005:
+        return False
+    start_kwh = _home_rec_number(rec, "ab_kwh")
+    if start_kwh is None or abs(start_kwh - prev_kwh) > 0.15:
         return False
     prev_cost, cost = _home_rec_number(prev, "kosten"), _home_rec_number(rec, "kosten")
     if prev_cost is not None and cost is not None and cost < prev_cost - 0.005:

@@ -25,11 +25,11 @@ async def test_zwischenstaende_einer_session_zaehlen_einmal(hass, coordinators):
     coordinator = await _make_coordinator(hass, coordinators)
     coordinator.data["home_sessions"] = []
     await coordinator._record_home_session({"ts": _ts(2, 20, 54), "kwh": 10.86, "kosten": 3.23, "offen": True})
-    await coordinator._record_home_session({"ts": _ts(2, 21, 6), "kwh": 10.96, "kosten": 3.26, "offen": True})
-    await coordinator._record_home_session({"ts": _ts(2, 21, 23), "kwh": 11.32, "kosten": 3.37})  # abgesteckt
+    await coordinator._record_home_session({"ts": _ts(2, 21, 6), "kwh": 10.96, "kosten": 3.26, "offen": True, "ab_kwh": 10.86})
+    await coordinator._record_home_session({"ts": _ts(2, 21, 23), "kwh": 11.32, "kosten": 3.37, "ab_kwh": 10.96})  # abgesteckt
     assert [r["kwh"] for r in coordinator.data["home_sessions"]] == [11.32]
     # Neue Session danach (kleiner): eigener Eintrag
-    await coordinator._record_home_session({"ts": _ts(3, 17, 6), "kwh": 2.15, "kosten": 0.64, "offen": True})
+    await coordinator._record_home_session({"ts": _ts(3, 17, 6), "kwh": 2.15, "kosten": 0.64, "offen": True, "ab_kwh": 0.0})
     assert [r["kwh"] for r in coordinator.data["home_sessions"]] == [2.15, 11.32]
     stats = coordinator.home_session_stats()
     assert stats["kosten_gesamt"] == 4.01

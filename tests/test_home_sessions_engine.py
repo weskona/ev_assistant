@@ -24,18 +24,31 @@ def _dt(day, hh, mm):
 
 def test_offener_zwischenstand_wird_ersetzt():
     prev = {"ts": _ts(2, 21, 1), "kwh": 10.86, "kosten": 3.23, "offen": True}
-    rec = {"ts": _ts(2, 21, 6), "kwh": 10.96, "kosten": 3.26, "offen": True}
+    rec = {"ts": _ts(2, 21, 6), "kwh": 10.96, "kosten": 3.26, "offen": True, "ab_kwh": 10.86}
     assert home_session_continues(prev, rec)
+
+
+def test_neue_evcc_session_wird_nicht_ersetzt_auch_wenn_sie_groesser_wird():
+    """evcc beginnt bei angestecktem Auto eine neue Session (sessionEnergy
+    faengt bei ~0 an): 1,9 kWh am Mittag, 8,3 kWh am Abend sind zwei Sessions."""
+    prev = {"ts": _ts(4, 13, 13), "kwh": 1.86, "kosten": 0.55, "offen": True}
+    rec = {"ts": _ts(5, 3, 39), "kwh": 8.3, "kosten": 2.47, "offen": True, "ab_kwh": 0.02}
+    assert not home_session_continues(prev, rec)
+
+
+def test_ohne_abschnittsstart_wird_nichts_ersetzt():
+    prev = {"ts": _ts(2, 21, 1), "kwh": 10.86, "offen": True}
+    assert not home_session_continues(prev, {"ts": _ts(2, 21, 6), "kwh": 10.96})
 
 
 def test_neue_session_mit_kleinerer_kwh_wird_angehaengt():
     prev = {"ts": _ts(2, 21, 23), "kwh": 11.32, "kosten": 3.4, "offen": True}
-    rec = {"ts": _ts(3, 17, 6), "kwh": 2.15, "kosten": 0.64, "offen": True}
+    rec = {"ts": _ts(3, 17, 6), "kwh": 2.15, "kosten": 0.64, "offen": True, "ab_kwh": 0.0}
     assert not home_session_continues(prev, rec)
 
 
 def test_abgeschlossener_eintrag_oder_altbestand_wird_nie_ersetzt():
-    rec = {"ts": _ts(2, 21, 6), "kwh": 10.96}
+    rec = {"ts": _ts(2, 21, 6), "kwh": 10.96, "ab_kwh": 10.86}
     assert not home_session_continues({"ts": _ts(2, 21, 1), "kwh": 10.86}, rec)  # ohne Marke
     assert not home_session_continues({"ts": _ts(2, 21, 1), "kwh": 10.86, "offen": False}, rec)
     assert not home_session_continues(None, rec)
@@ -43,8 +56,8 @@ def test_abgeschlossener_eintrag_oder_altbestand_wird_nie_ersetzt():
 
 def test_zu_grosser_abstand_oder_gesunkene_kosten_trennt():
     prev = {"ts": _ts(2, 8, 0), "kwh": 5.0, "kosten": 1.0, "offen": True}
-    assert not home_session_continues(prev, {"ts": _ts(2, 21, 0), "kwh": 6.0, "kosten": 1.2})  # 13 h
-    assert not home_session_continues(prev, {"ts": _ts(2, 9, 0), "kwh": 6.0, "kosten": 0.5})
+    assert not home_session_continues(prev, {"ts": _ts(2, 21, 0), "kwh": 6.0, "kosten": 1.2, "ab_kwh": 5.0})  # 13 h
+    assert not home_session_continues(prev, {"ts": _ts(2, 9, 0), "kwh": 6.0, "kosten": 0.5, "ab_kwh": 5.0})
 
 
 # ----- Bestand: je evcc-Session nur der juengste Stand --------------------
