@@ -2,6 +2,12 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [Unreleased]
+
+### Fixed
+
+- **The lists of open charges and trips no longer go into the recorder.** The attributes `offene_fahrten` (sensor "Fahrt ausstehend", binary sensor "Fahrt Erfassung offen") and `offene_ladungen` (sensor "Fremdladung ausstehend", binary sensor "Fremdladung offen") hold every unconfirmed entry; without automatic confirmation the list grows until it exceeds the 16 KB limit of recorder attributes, after which the recorder drops the whole record and logs a warning on every change (observed 2026-12-06: about 7,000 warnings on two test entries). They are now excluded from the recorder (`_unrecorded_attributes`); the live state and the panel still see the full list, only the history does not keep it.
+
 ## [0.99.93] - 2026-11-28
 
 ### Fixed
