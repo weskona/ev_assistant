@@ -29,6 +29,7 @@
  "home_price_weighted_kwh": 0.0,
  "home_session_watermark": {},
  "home_sessions": [],
+ "home_sessions_dedup_repaired": false,
  "home_sessions_generic_repaired": false,
  "home_sessions_wh_migrated": false,
  "house_periods": {},
