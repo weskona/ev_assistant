@@ -2,6 +2,14 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.0.0] - 2026-12-10
+
+First stable release. From 1.0 on, the services and their parameters, the unique IDs and documented attributes of the sensors, the config-flow and options keys, and the WebSocket commands `ev_assistant/*` (with the `api_version` of the panel configuration) only change in a breaking way with the next major version, and every such change is announced here (see the README, section "Status & Known Limitations"). No functional changes compared to 0.99.94.
+
+### Changed
+
+- README: the status section describes the stability promise of 1.x instead of the 0.x notice.
+
 ## [0.99.94] - 2026-12-06
 
 ### Fixed
