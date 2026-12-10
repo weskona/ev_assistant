@@ -60,3 +60,10 @@ def coordinators():
     for coordinator in created:
         for unsub in coordinator._unsub:
             unsub()
+        # Ein noch offenes, verzoegertes Speichern (Store.async_delay_save) wuerde
+        # als "Lingering timer" im Teardown scheitern (Flake in
+        # test_data_contract.py, Release-Lauf v1.0.0): Zeitgeber und
+        # Shutdown-Listener des Stores aufheben, der Testzustand wird nicht gebraucht.
+        store = coordinator._store
+        for cleanup in ("_async_cleanup_delay_listener", "_async_cleanup_final_write_listener"):
+            getattr(store, cleanup, lambda: None)()

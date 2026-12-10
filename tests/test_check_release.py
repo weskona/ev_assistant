@@ -179,3 +179,9 @@ def test_zip_ohne_glow_karte_faellt_durch(tmp_path, capsys):
     zip_path = _zip(tmp_path, json.dumps(GOOD), omit=["frontend/mg-car-dashboard.js"])
     assert _run(root, "v0.99.42", "--zip", str(zip_path)) == 1
     assert "frontend/mg-car-dashboard.js fehlt in der Zip" in capsys.readouterr().out
+
+
+def test_doppelter_changelog_abschnitt_faellt_durch(tmp_path, capsys):
+    root = _repo(tmp_path, json.dumps(GOOD), changelog="## [0.99.42]\n- x\n\n## [0.99.42]\n- y\n")
+    assert _run(root, "v0.99.42") == 1
+    assert "2x" in capsys.readouterr().out
