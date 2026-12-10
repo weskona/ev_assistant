@@ -119,10 +119,13 @@ def check_changelog(root: Path, tag: str) -> tuple[list[str], list[str]]:
     path = root / "CHANGELOG.md"
     heading = f"## [{version}]"
     try:
-        found = any(line.startswith(heading) for line in path.read_text(encoding="utf-8").splitlines())
+        count = sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.startswith(heading))
     except (OSError, UnicodeDecodeError):
-        found = False
-    if found:
+        count = 0
+    if count > 1:
+        # Vorfall 2026-11-17: zwei Abschnitte [0.99.87], weil ein Branch auf altem Stand gemergt wurde.
+        return [f"{path}: Abschnitt '{heading}' kommt {count}x vor (Version nicht hochgezaehlt?)"], []
+    if count == 1:
         return [], []
     message = f"{path}: kein Abschnitt '{heading}'"
     return ([], [message]) if "-" in version else ([message], [])
