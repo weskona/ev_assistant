@@ -130,3 +130,23 @@ async def test_temperatur_wirkt_ohne_sprung_an_der_alten_bandgrenze(hass, coordi
     c._outside_temp = 10.1
     r2 = c.range_estimate_km()
     assert abs(r1 - r2) < 5.0  # vorher: Sprung von etwa 52 auf 78 km
+
+
+async def test_fahrten_nach_temperatur_zeigt_auch_baender_unter_der_mindestanzahl(hass, coordinators):
+    from custom_components.ev_assistant.sensor import RangeEstimateSensor
+
+    c, entry = await _make_coordinator(hass, coordinators, "rl6")
+    c.data["range_tage"] = _tage(4, km=60.0, kwh=15.0)
+    c.data["temp_bucket_totals"] = {
+        "0-10°C": {"sum_kwh": 50.0, "sum_km": 212.44, "count": 14},
+        "<0°C": {"sum_kwh": 6.0, "sum_km": 18.0, "count": 2},
+    }
+    attrs = RangeEstimateSensor(c, entry).extra_state_attributes
+    assert attrs["fahrten_nach_temperatur"] == {
+        "0-10°C": {"fahrten": 14, "km": 212.4},
+        "<0°C": {"fahrten": 2, "km": 18.0},
+    }
+    # Der Verbrauch je Band folgt weiter der Mindestanzahl: nur 0-10 °C hat genug Fahrten.
+    assert set(attrs["verbrauch_nach_temperatur"]) == {"0-10°C"}
+    c.data["temp_bucket_totals"] = {}
+    assert "fahrten_nach_temperatur" not in RangeEstimateSensor(c, entry).extra_state_attributes
