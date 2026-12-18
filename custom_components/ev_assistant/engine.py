@@ -3431,6 +3431,25 @@ def consumption_by_temp_bucket_from_totals(temp_bucket_totals: dict, min_samples
     }
 
 
+def trips_by_temp_bucket_from_totals(temp_bucket_totals: dict) -> dict:
+    """Datenbasis hinter consumption_by_temp_bucket_from_totals(): je Band
+    {"fahrten": Anzahl, "km": Summe km}, und zwar fuer ALLE Baender mit
+    mindestens einer Fahrt, auch unter der Mindestanzahl (min_samples) --
+    damit sichtbar ist, wie belastbar ein Schnitt ist und warum ein Band noch
+    fehlt. Aendert nichts an der Berechnung des Verbrauchs."""
+    result = {}
+    for bucket, v in (temp_bucket_totals or {}).items():
+        if not isinstance(v, dict):
+            continue
+        count = v.get("count", 0)
+        if not isinstance(count, (int, float)) or isinstance(count, bool) or count <= 0:
+            continue
+        km = v.get("sum_km", 0.0)
+        km = float(km) if isinstance(km, (int, float)) and not isinstance(km, bool) else 0.0
+        result[bucket] = {"fahrten": int(count), "km": round(max(0.0, km), 1)}
+    return result
+
+
 def trip_discharge_pct(rec: dict) -> float:
     """Entlade-Beitrag (Prozentpunkte) EINER Fahrt zu equivalent_full_cycles()
     -- 0.0 ohne bekanntes delta_soc. Fuer eine laufend gepflegte Lebenszeit-

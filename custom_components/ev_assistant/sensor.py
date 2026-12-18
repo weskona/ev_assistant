@@ -26,7 +26,7 @@ from .const import (
     PLUG_DEPARTURE_MIN_SAMPLES,
     WARTUNG_PRESETS,
 )
-from .engine import kwh_to_km, latest_charge, soc_to_km
+from .engine import kwh_to_km, latest_charge, soc_to_km, trips_by_temp_bucket_from_totals
 from .entity import EvAssistantEntity
 
 
@@ -911,6 +911,12 @@ class RangeEstimateSensor(EvAssistantEntity, SensorEntity):
             attrs["temperaturband_aktuell"] = bucket
         if buckets:
             attrs["verbrauch_nach_temperatur"] = buckets
+        # Datenbasis je Band (auch unter TEMP_BUCKET_MIN_SAMPLES): Fahrten und km,
+        # damit sichtbar ist, wie belastbar ein Schnitt ist und wann ein Band
+        # erscheint. Nur Anzeige, die Berechnung bleibt unveraendert.
+        basis = trips_by_temp_bucket_from_totals(coordinator.data.get("temp_bucket_totals"))
+        if basis:
+            attrs["fahrten_nach_temperatur"] = basis
         return attrs
 
 

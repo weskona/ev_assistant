@@ -2,6 +2,12 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.1.0] - 2026-12-18
+
+### Added
+
+- **New attribute `fahrten_nach_temperatur` on the sensor "Estimated range" (`range_estimate`).** It shows how many trips and kilometres stand behind each temperature band of the trip log statistics (`{"0-10°C": {"fahrten": 14, "km": 212.4}, ...}`), including bands that have fewer than the 3 trips needed for an average in `verbrauch_nach_temperatur`. So you can see how reliable a band value is and why a band is still missing. Display only: the calculation, `verbrauch_nach_temperatur` and the range estimate are unchanged. Suggested by @deepblue120 in #121 (the card part, "14 trips · 212 km" under each bar, goes into the Glow card in glow-dashboard).
+
 ## [1.0.0] - 2026-12-10
 
 First stable release. From 1.0 on, the services and their parameters, the unique IDs and documented attributes of the sensors, the config-flow and options keys, and the WebSocket commands `ev_assistant/*` (with the `api_version` of the panel configuration) only change in a breaking way with the next major version, and every such change is announced here (see the README, section "Status & Known Limitations"). No functional changes compared to 0.99.94.
