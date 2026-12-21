@@ -12,3 +12,8 @@
 # ein Schema mit vol.Match fiel erst auf der echten Installation auf (siehe
 # tests/ha/test_config_flow_serializable.py). Aktuell: 0.13.375 = HA 2026.10.4.
 pytest-homeassistant-custom-component==0.13.375
+# habluetooth 10 hat recover_adapter entfernt (jetzt recover_adapter_with_result), das
+# pytest-homeassistant-custom-component 0.13.375 noch patcht: alle Tests brachen
+# beim Setup ab (CI 2026-12-21, PR #123). Pin aufheben, sobald das Plugin darauf
+# eingestellt ist (neue Plugin-Version zusammen mit der HA-Version heben).
+habluetooth<10
