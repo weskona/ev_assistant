@@ -2,6 +2,13 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.1.2] - 2026-12-28
+
+### Fixed
+
+- **Soft recharge: the hold on `now` no longer hangs on the SoC rounding.** The SoC comes in whole percent (0.5 kWh steps at 50 kWh), the target in kWh with decimals. At 28 % (14.0 kWh) against a target of 14.04 kWh the hold `sofort_zu_langsam` was only released one full SoC step later, so the mode stayed on `now` although the target was reached (2026-12-28, twice in one day). A shortfall within half an SoC step now counts as reached, for the hold as well.
+- **Soft recharge: no short "car is still needed today" horizon once the day's need is driven.** During the day the 2 h limit applied even when the rest of today was already 0 (51 km driven), so the reserve was refilled with `now` at full power. With rest of today = 0 the time until the next departure now counts (at most 8 hours), as in the evening, so the car charges gently (`minpv`, `sofort_sanft`) as long as the minimum power is enough in time. The reserve itself (buffer) is still held.
+
 ## [1.1.1] - 2026-12-21
 
 ### Changed

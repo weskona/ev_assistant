@@ -3050,6 +3050,7 @@ def evcc_now_entschaerfen(
     abfahrt_heute: bool = False,
     p_now_kw: Optional[float] = None,
     halt_frist_gueltig: bool = True,
+    toleranz_kwh: float = 0.0,
 ) -> dict:
     """Entschaerft ein "now" aus determine_evcc_mode(): nur wenn das Ziel
     sonst nicht erreichbar waere, bleibt es "now". Jeder andere Basismodus
@@ -3064,7 +3065,11 @@ def evcc_now_entschaerfen(
        an), die Abfahrt liegt aber noch Stunden entfernt -- dann reicht
        sanftes Laden, "now" mit voller Leistung (z.B. 11 kW) waere unnoetig
        (Bericht nach 0.99.61). Tagsueber (Abfahrt erst morgen) bleibt es beim
-       kurzen Horizont: das Auto kann heute noch gebraucht werden.
+       kurzen Horizont: das Auto kann heute noch gebraucht werden -- ausser der
+       Tagesbedarf ist schon gefahren (Rest heute = 0): dann gilt wie am Abend
+       die Zeit bis zur Abfahrt (der Aufrufer setzt `abfahrt_heute`, seit 1.1.2).
+       `toleranz_kwh` (halber SoC-Schritt) gleicht die SoC-Rundung aus: ein Wert
+       knapp unter dem Soll gilt als erreicht, auch fuer die Haltezeit.
     b) sonst (available < min_kwh): frist_druck = zu_langsam bis zur
        Abfahrt; seit 0.99.66 gemessen an der Leistung von "now" (`p_now_kw`,
        falls bekannt und groesser als die Mindestleistung), nicht mehr an der
@@ -3086,6 +3091,10 @@ def evcc_now_entschaerfen(
     halt} mit dem neuen Halte-Grund (None = keiner)."""
     if basis_modus != "now":
         return {"modus": basis_modus, "grund": None, "halt": None}
+    # SoC kommt in ganzen Prozent (bei 50 kWh in 0,5-kWh-Schritten), das Soll in kWh mit
+    # Nachkommastellen: liegt der Wert innerhalb dieser Rundung unter dem Soll, gilt es als erreicht
+    # (sonst loest die Haltezeit erst einen ganzen SoC-Schritt spaeter, Fall 2026-12-28: 14,0 von 14,04 kWh).
+    available = available + max(0.0, toleranz_kwh)
     if halt == "frist" and not halt_frist_gueltig:
         halt = None  # die Frist, wegen der "now" gehalten wurde, gilt nicht mehr (siehe halt_frist_gilt())
     sofort = min(sofort_kwh, min_kwh)
