@@ -738,6 +738,8 @@ EVCC_SOFORT_HORIZON_H = 2.0
 # Stunden reichen (siehe engine.evcc_now_entschaerfen()): nach 0:00 liegt die
 # Abfahrt Stunden entfernt.
 EVCC_SOFORT_HORIZON_MAX_H = 8.0
+# Rest heute (kWh) bis zu dem der Tagesbedarf als erledigt gilt (kurzer Tageshorizont entfaellt).
+EVCC_REST_HEUTE_ERLEDIGT_KWH = 0.05
 # Reserve (h) auf die Mindestleistungs-Ladedauer in zu_langsam().
 EVCC_NACHLADEN_RESERVE_H = 0.5
 # Abschlag auf die geschaetzte Leistung von "now" (Loadpoint-Maximum) fuer den spaetesten

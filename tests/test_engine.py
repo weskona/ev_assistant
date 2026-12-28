@@ -6133,3 +6133,31 @@ def test_live_soc_verbrauch_neuere_tage_zaehlen_mehr():
     days = [_tag(today, 1, 60.0, 18.0), _tag(today, 2, 60.0, 18.0), _tag(today, 50, 60.0, 12.0)]
     gewichtet = live_soc_consumption_kwh_100km(days, today, None, **_LIVE_KW)[0]
     assert 25.0 < gewichtet < 30.0  # naeher an den neuen 30 als am alten 20
+
+
+# ----- Toleranz fuer die SoC-Rundung (1.1.2) ------------------------------
+
+def test_entschaerfen_toleranz_gleicht_soc_rundung_aus():
+    # Fall 2026-12-28: 14,0 kWh (28 %) bei Soll 14,04 kWh: ein Defizit von 0,04 kWh ist Rundung, kein Bedarf
+    r = _ent(available=14.0, sofort=14.04, min_kwh=14.04, sonne_unten=False, stunden=16.0, toleranz_kwh=0.25)
+    assert r["modus"] == "pv" and r["halt"] is None
+    # ohne Toleranz (bisheriges Verhalten): sanft nachladen statt "pv"
+    r = _ent(available=14.0, sofort=14.04, min_kwh=14.04, sonne_unten=False, stunden=16.0)
+    assert r["modus"] == "minpv"
+
+
+def test_entschaerfen_toleranz_loest_die_haltezeit():
+    # Haltezeit "sofort_zu_langsam" bleibt ohne Toleranz stehen, mit Toleranz endet sie bei 14,0 von 14,04 kWh
+    r = _ent(available=14.0, sofort=14.04, min_kwh=14.04, sonne_unten=False, stunden=16.0, halt="sofort_zu_langsam")
+    assert (r["modus"], r["halt"]) == ("now", "sofort_zu_langsam")
+    r = _ent(
+        available=14.0, sofort=14.04, min_kwh=14.04, sonne_unten=False, stunden=16.0, halt="sofort_zu_langsam",
+        toleranz_kwh=0.25,
+    )
+    assert (r["modus"], r["halt"]) == ("pv", None)
+    # ein echtes Defizit (ueber der Toleranz) haelt die Haltezeit weiter
+    r = _ent(
+        available=13.5, sofort=14.04, min_kwh=14.04, sonne_unten=False, stunden=16.0, halt="sofort_zu_langsam",
+        toleranz_kwh=0.25,
+    )
+    assert (r["modus"], r["halt"]) == ("now", "sofort_zu_langsam")

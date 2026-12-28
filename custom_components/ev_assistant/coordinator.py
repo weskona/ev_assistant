@@ -134,6 +134,7 @@ from .const import (
     EVCC_NOW_POWER_FACTOR,
     EVCC_PHASE_KW_PER_A,
     EVCC_REALTIME_OVERRIDE_MIN_SURPLUS_PCT_DEFAULT,
+    EVCC_REST_HEUTE_ERLEDIGT_KWH,
     EVCC_SOFORT_HORIZON_H,
     EVCC_SOFORT_HORIZON_MAX_H,
     EVCC_TOMORROW_NEED_EARLIEST_HOUR,
@@ -7912,7 +7913,13 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         max_power_kw = self._evcc_max_charge_power_kw()
         p_now_kw = max_power_kw * EVCC_NOW_POWER_FACTOR if max_power_kw else None
         halt_rec = self.data.get("evcc_now_halt") or {}
-        abfahrt_heute = deadline is not None and (deadline.date() == now.date() or self._abend_ohne_tagesbedarf())
+        # Auch tagsueber ist die Abfahrt "heute" im Sinne des Horizonts, wenn heute nichts mehr offen ist
+        # (Rest heute = 0, der Tagesbedarf ist schon gefahren): dann besteht kein Grund fuer den kurzen
+        # Tagesschutz-Horizont (Fall 2026-12-28: 51 km gefahren, Reserve mit 10 kW aufgefuellt).
+        tagesbedarf_erledigt = rest_heute <= EVCC_REST_HEUTE_ERLEDIGT_KWH
+        abfahrt_heute = deadline is not None and (
+            deadline.date() == now.date() or self._abend_ohne_tagesbedarf() or tagesbedarf_erledigt
+        )
         res["horizont_lang"] = abfahrt_heute
         halt = halt_rec.get("grund")
         if halt == "sofort_zu_langsam" and abfahrt_heute and not halt_rec.get("lang"):
@@ -7932,6 +7939,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
             p_now_kw=p_now_kw,
             halt=halt,
             halt_frist_gueltig=halt_frist_gueltig,
+            toleranz_kwh=0.5 * float(self._opt(CONF_USABLE_KWH, DEFAULT_USABLE_KWH)) / 100.0,  # halber SoC-Schritt
         )
         res.update(modus=out["modus"], grund=out["grund"], halt=out["halt"])
         res["entschaerft"] = base_mode == "now" and out["modus"] != "now"

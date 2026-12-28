@@ -345,3 +345,26 @@ async def test_haltezeit_frist_wird_bei_neuer_frist_nachgefuehrt(hass, coordinat
     c.data["evcc_now_halt"] = {"grund": "frist", "ts": 1.0, "frist": "2026-10-14T06:00:00+00:00"}
     c._nachladen_festschreiben({"nachladen_halt": "frist", "abfahrt_frist": "2026-10-15T06:00:00+00:00"})
     assert c.data["evcc_now_halt"]["frist"] == "2026-10-15T06:00:00+00:00"
+
+
+async def test_tagsueber_nach_erledigtem_tagesbedarf_laedt_sanft_statt_now(hass, coordinators):
+    # Fall 2026-12-28: tagsueber, Tagesbedarf schon gefahren (Rest heute = 0), Abfahrt erst morgen, Reserve
+    # aufzufuellen: kein Grund fuer den kurzen Tagesschutz-Horizont -> sanft (minpv), nicht "now" mit 10 kW.
+    c, _ = await _coord(hass, coordinators, "sn22", soc=2.0)  # 1 kWh, sofort = Puffer 6 kWh
+    c._day_fraction_elapsed = lambda: 1.0  # Tageswert verbraucht -> Rest heute 0
+    t = _targets(c, _at(14, 0))
+    assert t["rest_heute_kwh"] == 0.0
+    assert (t["modus"], t["nachladen_status"]) == ("minpv", "sofort_sanft")
+    # solange heute noch Bedarf offen ist, bleibt der Tagesschutz
+    c2, _ = await _coord(hass, coordinators, "sn23", soc=2.0)
+    t = _targets(c2, _at(14, 0))
+    assert t["modus"] == "now"
+
+
+async def test_haltezeit_endet_bei_ziel_innerhalb_der_soc_rundung(hass, coordinators):
+    # 28 % = 14,0 kWh bei Soll 14,04 kWh (SoC nur in ganzen Prozent): die Haltezeit darf nicht bis 29 % haengen
+    c, _ = await _coord(hass, coordinators, "sn24", soc=32.0)  # 16 kWh = sofort
+    c.data["evcc_now_halt"] = {"grund": "sofort_zu_langsam", "ts": 1.0, "frist": None, "lang": False}
+    c._soc = 31.9  # 15,95 kWh: 0,05 unter dem Soll, innerhalb des halben SoC-Schritts (0,25 kWh)
+    t = _targets(c, _at(12))
+    assert t["nachladen_halt"] is None and t["modus"] != "now"
