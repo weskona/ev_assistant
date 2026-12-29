@@ -3801,6 +3801,117 @@ def accumulate_new_sessions(
     return wm, kwh, cost
 
 
+SESSION_LEDGER_MAX_ENTRIES = 3000
+
+
+def _session_ledger_key(session: dict, created: float) -> str:
+    """Schluessel einer evcc-Session im Session-Verzeichnis: evccs ID PLUS
+    "created" (die ID beginnt nach einem DB-Reset von vorn)."""
+    sid = session.get("id")
+    sid_text = "" if isinstance(sid, bool) or sid is None else str(sid)
+    return f"{sid_text}@{int(round(created))}"
+
+
+def accumulate_sessions_ledger(
+    sessions: list,
+    watermarks: dict,
+    kwh_acc: dict,
+    cost_acc: dict,
+    ledger: dict,
+    seed: bool = False,
+) -> dict:
+    """Wie accumulate_new_sessions(), aber mit einem persistenten Session-
+    Verzeichnis statt nur einem Wasserzeichen (Issue #126). Je beendeter evcc-
+    Session MIT Fahrzeug steht im Verzeichnis, was bisher fuer sie gebucht
+    wurde: `{schluessel: [fahrzeug, kwh, kosten, created]}`, Schluessel =
+    evcc-ID plus created (siehe _session_ledger_key()).
+
+    - Neue Session (nicht im Verzeichnis): wird voll gebucht, AUCH wenn sie
+      aelter ist als das Wasserzeichen -- z. B. eine in evcc erst nachtraeglich
+      dem Fahrzeug zugeordnete Session (vorher fiel sie dauerhaft durch).
+    - Bekannte Session mit geaenderter Energie/Kosten: nur die Differenz wird
+      nachgebucht (vorher blieb ein Zwischenwert festgeschrieben). Aendert sich
+      das Fahrzeug, wandert der gebuchte Betrag vom alten zum neuen.
+    - Verschwindet eine Session aus evccs Log (rollierendes Fenster, DB-Reset),
+      bleibt ihre gebuchte Energie in der Laufsumme; ihr Verzeichniseintrag
+      bleibt ebenfalls (sonst wuerde sie bei einem kurzzeitig gekuerzten Log
+      doppelt gezaehlt). Nur ueber SESSION_LEDGER_MAX_ENTRIES hinaus fallen die
+      aeltesten Eintraege weg.
+    - `seed=True` (einmalige Migration von Bestandsinstallationen): Sessions mit
+      Fahrzeug, deren created nicht ueber dem Wasserzeichen liegt, gelten als
+      schon gezaehlt und kommen mit ihren aktuellen Werten ins Verzeichnis,
+      ohne gebucht zu werden. Fruehere Fehlbuchungen lassen sich so nicht
+      rekonstruieren.
+    - Das Wasserzeichen (neuestes created je Fahrzeug) bleibt erhalten, es dient
+      nur noch open_session_sums() fuer die laufende Session.
+
+    Rein funktional. Rueckgabe: {"watermarks", "kwh", "cost", "ledger",
+    "nachgebucht": Zahl der rueckwirkend gebuchten/aktualisierten Sessions,
+    "nachgebucht_kwh", "nachgebucht_kosten"} -- die letzten drei nur fuer das
+    Ereignisprotokoll (normale neue Sessions zaehlen nicht dazu)."""
+    wm = dict(watermarks)
+    kwh = dict(kwh_acc)
+    cost = dict(cost_acc)
+    book = {key: list(entry) for key, entry in (ledger or {}).items() if isinstance(entry, (list, tuple)) and len(entry) == 4}
+    old_wm = dict(wm)
+    retro_count = 0
+    retro_kwh = 0.0
+    retro_cost = 0.0
+    items = []
+    for session in sessions or []:
+        if not isinstance(session, dict):
+            continue
+        vehicle = session.get("vehicle")
+        if not vehicle:
+            continue
+        created = parse_evcc_timestamp(session.get("created"))
+        finished = parse_evcc_timestamp(session.get("finished"))
+        if created is None or finished is None or finished <= 0:
+            continue
+        items.append(
+            (created, vehicle, _session_ledger_key(session, created),
+             _session_number(session, "chargedEnergy"), _session_number(session, "price"))
+        )
+    for created, vehicle, key, energy, price in sorted(items, key=lambda x: x[0]):
+        entry = book.get(key)
+        if entry is None:
+            if seed and created <= old_wm.get(vehicle, float("-inf")):
+                book[key] = [vehicle, energy, price, created]   # schon frueher gezaehlt, nicht buchen
+            else:
+                kwh[vehicle] = kwh.get(vehicle, 0.0) + energy
+                cost[vehicle] = cost.get(vehicle, 0.0) + price
+                book[key] = [vehicle, energy, price, created]
+                if created <= old_wm.get(vehicle, float("-inf")):
+                    retro_count += 1
+                    retro_kwh += energy
+                    retro_cost += price
+        else:
+            old_vehicle, old_energy, old_price = entry[0], float(entry[1]), float(entry[2])
+            if old_vehicle == vehicle and abs(energy - old_energy) < 1e-6 and abs(price - old_price) < 1e-6:
+                continue
+            if old_vehicle != vehicle:
+                kwh[old_vehicle] = max(0.0, kwh.get(old_vehicle, 0.0) - old_energy)
+                cost[old_vehicle] = max(0.0, cost.get(old_vehicle, 0.0) - old_price)
+                kwh[vehicle] = kwh.get(vehicle, 0.0) + energy
+                cost[vehicle] = cost.get(vehicle, 0.0) + price
+            else:
+                kwh[vehicle] = max(0.0, kwh.get(vehicle, 0.0) + energy - old_energy)
+                cost[vehicle] = max(0.0, cost.get(vehicle, 0.0) + price - old_price)
+            book[key] = [vehicle, energy, price, created]
+            retro_count += 1
+            retro_kwh += energy - old_energy if old_vehicle == vehicle else energy
+            retro_cost += price - old_price if old_vehicle == vehicle else price
+        if created > wm.get(vehicle, float("-inf")):
+            wm[vehicle] = created
+    if len(book) > SESSION_LEDGER_MAX_ENTRIES:
+        keep = sorted(book.items(), key=lambda kv: kv[1][3], reverse=True)[:SESSION_LEDGER_MAX_ENTRIES]
+        book = dict(keep)
+    return {
+        "watermarks": wm, "kwh": kwh, "cost": cost, "ledger": book,
+        "nachgebucht": retro_count, "nachgebucht_kwh": round(retro_kwh, 3), "nachgebucht_kosten": round(retro_cost, 3),
+    }
+
+
 def open_session_sums(sessions: list, watermarks: dict) -> dict:
     """Energie/Kosten der NOCH LAUFENDEN (noch nicht beendeten) Sessions je
     Fahrzeug, die neuer als das Wasserzeichen sind -- wird NUR fuer die
