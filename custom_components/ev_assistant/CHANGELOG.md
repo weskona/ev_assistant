@@ -2,6 +2,12 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.1.3-beta.2] - 2026-12-29
+
+### Added
+
+- **Service `reconcile_home_sessions`: compare the home charging totals with evcc's session log** (issue #126, second step). Shows per vehicle how much energy and cost evcc's log contains that the running totals lack, for example sessions that were assigned later or grew after booking before version 1.1.3. By default it is a **preview only** (the response of the action, visible in Developer tools → Actions, "Perform action" with response); nothing changes. With `apply: true` the difference is added to the totals (kWh and cost); the period values (day, week, month, year) are shifted by the same amount so the correction does not show up as charging today, and "since setup" rises. The totals are never lowered. It is a minimum correction: sessions that have left evcc's rolling log cannot be detected. The previous totals stay in `home_totals_vor_abgleich`, and the event log shows `home_sessions_abgeglichen`.
+
 ## [1.1.3-beta.1] - 2026-12-29
 
 ### Fixed

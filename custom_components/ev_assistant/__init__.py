@@ -58,6 +58,7 @@ from .const import (
     SERVICE_LOG_TRIP,
     SERVICE_MARK_MAINTENANCE_DONE,
     SERVICE_REBUILD_DEPARTURE_PROFILE,
+    SERVICE_RECONCILE_HOME_SESSIONS,
     SERVICE_RESET_LIFETIME_KPIS,
     SERVICE_RESTORE_BACKUP,
     SERVICE_SET_EVCC_CHARGE_PLAN,
@@ -374,6 +375,11 @@ EXPORT_EVENT_LOG_SCHEMA = vol.Schema({
 REBUILD_DEPARTURE_PROFILE_SCHEMA = vol.Schema({
     vol.Required("config_entry_id"): str,
     vol.Optional("home_ort"): str,
+})
+
+RECONCILE_HOME_SESSIONS_SCHEMA = vol.Schema({
+    vol.Required("config_entry_id"): str,
+    vol.Optional("apply", default=False): bool,
 })
 
 RESET_LIFETIME_KPIS_SCHEMA = vol.Schema({
@@ -744,6 +750,12 @@ def _register_services(hass: HomeAssistant) -> None:
         if coordinator:
             await coordinator.async_export_fahrtenbuch()
 
+    async def _handle_reconcile_home_sessions(call: ServiceCall) -> dict:
+        coordinator = _coordinator_for(hass, call.data["config_entry_id"])
+        if coordinator:
+            return await coordinator.async_reconcile_home_sessions(call.data["apply"])
+        return {}
+
     async def _handle_rebuild_departure_profile(call: ServiceCall) -> dict:
         coordinator = _coordinator_for(hass, call.data["config_entry_id"])
         if coordinator:
@@ -1072,6 +1084,10 @@ def _register_services(hass: HomeAssistant) -> None:
         schema=REBUILD_DEPARTURE_PROFILE_SCHEMA, supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(
+        DOMAIN, SERVICE_RECONCILE_HOME_SESSIONS, _handle_reconcile_home_sessions,
+        schema=RECONCILE_HOME_SESSIONS_SCHEMA, supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
         DOMAIN, SERVICE_RESET_LIFETIME_KPIS, _handle_reset_lifetime_kpis, schema=RESET_LIFETIME_KPIS_SCHEMA
     )
     hass.services.async_register(DOMAIN, SERVICE_EXPORT_BACKUP, _handle_export_backup, schema=EXPORT_BACKUP_SCHEMA)
@@ -1188,7 +1204,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 SERVICE_ADD_LADEKARTE_PREISSTUFE, SERVICE_DELETE_LADEKARTE_PREISSTUFE,
                 SERVICE_ADD_MAINTENANCE, SERVICE_EDIT_MAINTENANCE, SERVICE_DELETE_MAINTENANCE,
                 SERVICE_MARK_MAINTENANCE_DONE, SERVICE_URLAUB_SEIT, SERVICE_URLAUB_RUECKGAENGIG,
-                SERVICE_REBUILD_DEPARTURE_PROFILE,
+                SERVICE_REBUILD_DEPARTURE_PROFILE, SERVICE_RECONCILE_HOME_SESSIONS,
                 SERVICE_SET_WEEKLY_FULL_CHARGE_ENABLED, SERVICE_SET_EVCC_MODE_CONTROL_TARGET_SOC_MAX,
                 SERVICE_SET_EVCC_REALTIME_OVERRIDE_MIN_SOLAR_SHARE,
                 SERVICE_SET_EVCC_MODE_CONTROL_PAUSE,
