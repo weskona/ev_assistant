@@ -23,7 +23,7 @@ import re
 import unicodedata
 from calendar import monthrange
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 
@@ -3910,6 +3910,61 @@ def accumulate_sessions_ledger(
         "watermarks": wm, "kwh": kwh, "cost": cost, "ledger": book,
         "nachgebucht": retro_count, "nachgebucht_kwh": round(retro_kwh, 3), "nachgebucht_kosten": round(retro_cost, 3),
     }
+
+
+HOME_RECONCILE_MIN_KWH = 0.05
+
+
+def plan_home_sessions_reconciliation(sessions: list, kwh_acc: dict, cost_acc: dict) -> list:
+    """Vorschau der Reconciliation der Heimladen-Laufsummen (Issue #126, siehe
+    coordinator.py::async_reconcile_home_sessions()): je Fahrzeug die Summe
+    ALLER in evccs Log sichtbaren beendeten Sessions mit diesem Fahrzeug gegen
+    die persistierte Laufsumme. Liegt die Laufsumme darunter, fehlt dort Energie
+    (z. B. eine nachtraeglich zugeordnete oder spaeter gewachsene Session, die vor
+    dem Session-Verzeichnis nicht gebucht wurde). Eine Laufsumme ueber der
+    Log-Summe ist normal (Sessions, die aus evccs Log verschwunden sind, bleiben
+    gezaehlt) und wird NIE gesenkt.
+
+    Es ist deshalb eine MINDEST-Korrektur: Fehlte zugleich eine inzwischen aus
+    dem Log verschwundene Session, wird sie nicht erkannt. Rueckgabe je Fahrzeug
+    {"fahrzeug", "sessions", "aelteste" (ISO-Datum der aeltesten sichtbaren
+    Session), "gebucht_kwh", "gebucht_kosten", "log_kwh", "log_kosten",
+    "differenz_kwh", "differenz_kosten" (beide >= 0), "korrigierbar"}; sortiert
+    nach Fahrzeug. "korrigierbar": die Energiedifferenz liegt ueber
+    HOME_RECONCILE_MIN_KWH."""
+    per: dict = {}
+    for session in sessions or []:
+        if not isinstance(session, dict):
+            continue
+        vehicle = session.get("vehicle")
+        if not vehicle:
+            continue
+        created = parse_evcc_timestamp(session.get("created"))
+        finished = parse_evcc_timestamp(session.get("finished"))
+        if created is None or finished is None or finished <= 0:
+            continue
+        entry = per.setdefault(vehicle, {"sessions": 0, "kwh": 0.0, "cost": 0.0, "oldest": created})
+        entry["sessions"] += 1
+        entry["kwh"] += _session_number(session, "chargedEnergy")
+        entry["cost"] += _session_number(session, "price")
+        entry["oldest"] = min(entry["oldest"], created)
+    result = []
+    for vehicle in sorted(per):
+        entry = per[vehicle]
+        booked_kwh = float((kwh_acc or {}).get(vehicle, 0.0) or 0.0)
+        booked_cost = float((cost_acc or {}).get(vehicle, 0.0) or 0.0)
+        diff_kwh = max(0.0, entry["kwh"] - booked_kwh)
+        diff_cost = max(0.0, entry["cost"] - booked_cost)
+        result.append({
+            "fahrzeug": vehicle,
+            "sessions": entry["sessions"],
+            "aelteste": datetime.fromtimestamp(entry["oldest"], tz=timezone.utc).date().isoformat(),
+            "gebucht_kwh": round(booked_kwh, 2), "gebucht_kosten": round(booked_cost, 2),
+            "log_kwh": round(entry["kwh"], 2), "log_kosten": round(entry["cost"], 2),
+            "differenz_kwh": round(diff_kwh, 2), "differenz_kosten": round(diff_cost, 2),
+            "korrigierbar": diff_kwh > HOME_RECONCILE_MIN_KWH,
+        })
+    return result
 
 
 def open_session_sums(sessions: list, watermarks: dict) -> dict:

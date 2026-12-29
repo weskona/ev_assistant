@@ -40,6 +40,7 @@ Domain `ev_assistant`. A trailing `?` marks an optional field, all others are re
 | `log_trip` | `start_ort`, `end_ort`, `start_ts?` | stable |
 | `mark_maintenance_done` | `wartung_id`, `km?`, `datum?` | stable |
 | `rebuild_departure_profile` | `home_ort?` | stable |
+| `reconcile_home_sessions` | `apply?` | stable |
 | `reset_lifetime_kpis` | `home_kwh_since_setup?`, `home_cost_since_setup?`, `km_driven?` | stable |
 | `restore_backup` | `backup_data` | stable |
 | `set_evcc_charge_plan` | `target_soc`, `target_time` | stable |
