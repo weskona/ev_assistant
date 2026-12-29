@@ -3,7 +3,7 @@ name: Validate
 on:
   # push nur auf den Dauer-Branches, sonst laeuft alles doppelt (push + pull_request)
   push:
-    branches: [main, glow-panel]
+    branches: [main, beta, glow-panel]
   pull_request:
   # Vom Release-Workflow vorgeschaltet (siehe release.yml). Die HACS-Pruefung
   # laeuft dort bewusst nicht mit: sie laeuft ohnehin bei jedem Push auf main

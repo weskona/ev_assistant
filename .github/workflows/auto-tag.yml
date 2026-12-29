@@ -6,8 +6,10 @@ name: Auto tag
 # in release.yml.
 #   - Wartet auf ein gruenes "Validate" fuer den Commit (workflow_run), damit
 #     kein Tag auf einem roten Commit landet.
-#   - Nur stabile Versionen X.Y.Z; Suffix-Versionen (z. B. -glow.1) bleiben
-#     Handarbeit.
+#   - Auf main nur stabile Versionen X.Y.Z. Auf dem Branch beta nur Beta-
+#     Versionen X.Y.Z-beta.N (Pre-Release, in HACS nur mit "Show beta
+#     versions", siehe release.yml). Andere Suffix-Versionen (z. B. -glow.1)
+#     bleiben Handarbeit.
 #   - Der CHANGELOG muss einen Abschnitt "## [X.Y.Z]" enthalten, sonst bricht
 #     der Lauf mit einer Fehlermeldung ab (kein Tag, kein Release).
 #   - Ein Tag-Push mit dem eingebauten GITHUB_TOKEN loest KEINEN weiteren
@@ -23,7 +25,7 @@ on:
   workflow_run:
     workflows: [Validate]
     types: [completed]
-    branches: [main]
+    branches: [main, beta]
 
 permissions:
   contents: write
@@ -49,11 +51,20 @@ jobs:
 
       - name: Version und Tag bestimmen
         id: v
+        env:
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' custom_components/ev_assistant/manifest.json | head -n1)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "Version '$VERSION' ist keine stabile Version X.Y.Z, nichts zu tun."
+          if [ "$BRANCH" = "beta" ]; then
+            PATTERN='^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$'
+            KIND="Beta-Version X.Y.Z-beta.N"
+          else
+            PATTERN='^[0-9]+\.[0-9]+\.[0-9]+$'
+            KIND="stabile Version X.Y.Z"
+          fi
+          if ! printf '%s' "$VERSION" | grep -Eq "$PATTERN"; then
+            echo "Version '$VERSION' ist auf '$BRANCH' keine $KIND, nichts zu tun."
             echo "todo=false" >> "$GITHUB_OUTPUT"
           elif git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null 2>&1; then
             echo "Tag v$VERSION existiert schon, nichts zu tun."
