@@ -27,6 +27,8 @@
  "home_price_last": null,
  "home_price_weighted_energy_sum": 0.0,
  "home_price_weighted_kwh": 0.0,
+ "home_session_ledger": {},
+ "home_session_ledger_seeded": false,
  "home_session_watermark": {},
  "home_sessions": [],
  "home_sessions_dedup_repaired": false,

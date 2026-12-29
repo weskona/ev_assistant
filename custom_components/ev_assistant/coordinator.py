@@ -220,7 +220,7 @@ from .engine import (
     TripDetector,
     TripSample,
     ac_dc_breakdown_from_totals,
-    accumulate_new_sessions,
+    accumulate_sessions_ledger,
     aggregate_sessions_by_vehicle,
     anbieter_breakdown_from_totals,
     append_recent_weekday_day,
@@ -401,6 +401,11 @@ def _empty_data() -> dict:
         # "created" der zuletzt gezaehlten Session sowie die persistierten
         # Laufsummen kWh/Kosten.
         "home_session_watermark": {},
+        # Session-Verzeichnis (siehe engine.accumulate_sessions_ledger()): je
+        # evcc-Session [Fahrzeug, kWh, Kosten, created], was fuer sie gebucht wurde;
+        # "seeded" = Migration der Bestandsinstallation ist erfolgt.
+        "home_session_ledger": {},
+        "home_session_ledger_seeded": False,
         "home_kwh_accumulated": {},
         "home_cost_accumulated": {},
         "home_cost_last_known": None,
@@ -1803,12 +1808,25 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         # Migration/Baseline-Reparatur fuer dieses Fahrzeug liefe nie.
         seeded = self.data.setdefault("home_acc_seeded", [])
         first_run = bool(veh) and veh not in seeded
-        wm, kwh_acc, cost_acc = accumulate_new_sessions(
+        result = accumulate_sessions_ledger(
             sessions,
             wm_store,
             self.data.get("home_kwh_accumulated") or {},
             self.data.get("home_cost_accumulated") or {},
+            self.data.get("home_session_ledger") or {},
+            seed=not self.data.get("home_session_ledger_seeded"),
         )
+        wm, kwh_acc, cost_acc = result["watermarks"], result["kwh"], result["cost"]
+        self.data["home_session_ledger"] = result["ledger"]
+        self.data["home_session_ledger_seeded"] = True
+        if result["nachgebucht"]:
+            # Session nachtraeglich einem Fahrzeug zugeordnet oder mit geaenderter
+            # Energie/Kosten in evccs Log (Issue #126): Differenz wurde nachgebucht.
+            self._log_event(
+                "home_sessions_nachgebucht",
+                f"Heimladen: {result['nachgebucht']} evcc-Session(s) nachgebucht "
+                f"({result['nachgebucht_kwh']} kWh, {result['nachgebucht_kosten']} Kosten)",
+            )
         if first_run:
             wm.setdefault(veh, 0.0)
             visible_kwh, visible_cost = session_totals_since(sessions, veh, None)

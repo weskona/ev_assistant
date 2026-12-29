@@ -2,6 +2,12 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.1.3-beta.1] - 2026-12-29
+
+### Fixed
+
+- **Home charging totals now book evcc sessions that were assigned to the vehicle later or whose values changed afterwards** (issue #126, reported by @mtchecker). Until now the running totals (kWh and costs, "since setup" and the periods based on them) used a watermark per vehicle: a finished evcc session was added once if it was newer than everything counted before, and never looked at again. Two cases fell through: (1) a session that was later assigned to the vehicle in evcc (older than the watermark) was never counted; (2) a session that had been counted with a small intermediate value kept that value even though its energy grew later. EV Assistant now keeps a persistent session register (new stored keys `home_session_ledger` and `home_session_ledger_seeded`): per finished evcc session with a vehicle, what has been booked for it, keyed by the evcc ID plus the creation time (the ID restarts after an evcc database reset). New sessions are booked in full even when they are older than the watermark; a known session whose energy, cost or vehicle changed is corrected by the difference; sessions that drop out of evcc's rolling log stay in the totals and are not counted twice. The event log shows `home_sessions_nachgebucht` with the number of sessions and the kWh/costs booked afterwards. Existing installations are migrated once: sessions up to the watermark count as already booked at their current values, so past misbookings are not corrected automatically (a preview and reconciliation for existing installations is planned as a separate step). **Beta:** installable through HACS with "Show beta versions".
+
 ## [1.1.2] - 2026-12-28
 
 ### Fixed
