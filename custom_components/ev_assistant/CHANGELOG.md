@@ -2,6 +2,12 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.1.3-beta.3] - 2026-12-29
+
+### Fixed
+
+- **"Laden & Kosten" now shows home charging without evcc** (issue #127, reported by @markusdlugi). With the home charging method "generic" (wallbox sensors, no evcc) the home sessions were recorded and counted correctly in the "Heimladen" sensors, but the panel built its list only from evcc's session log, which is empty without evcc. The bars "Heim PV" / "Heim Netz" stayed at 0 and the period figures (energy, cost, average price, €/100 km) counted public charges only. Without evcc, the panel now receives EV Assistant's own home sessions in the same form as evcc sessions (time, energy, cost, solar share). Sessions of the generic method carry no duration, so the panel shows none. No change for installations with evcc.
+
 ## [1.1.3-beta.2] - 2026-12-29
 
 ### Added
