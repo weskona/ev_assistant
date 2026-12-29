@@ -3912,6 +3912,38 @@ def accumulate_sessions_ledger(
     }
 
 
+def home_sessions_as_evcc_sessions(records: list) -> list:
+    """Macht die eigenen Heim-Ladesessions ("home_sessions", Methode generisch,
+    ohne evcc) fuer das Panel lesbar: dieselbe Form wie evccs Ladelogbuch
+    (created/finished/chargedEnergy/solarPercentage/price), damit "Laden &
+    Kosten" sie wie evcc-Sessions anzeigt und in Energie, Kosten, Ø Preis und
+    Heim PV/Netz mitrechnet (Issue #127). "ts" ist der Zeitpunkt des Eintrags
+    (Ende bzw. letzter Zwischenstand); eine Dauer kennt der Eintrag nicht, das
+    Panel zeigt sie dann nicht an. Offene Sessions bekommen kein "finished".
+    Neueste zuerst, wie die Eingabe; Eintraege ohne gueltigen Zeitstempel
+    oder ohne Energie werden ausgelassen."""
+    result = []
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        ts = rec.get("ts")
+        kwh = rec.get("kwh")
+        if not isinstance(ts, (int, float)) or isinstance(ts, bool) or ts <= 0:
+            continue
+        if not isinstance(kwh, (int, float)) or isinstance(kwh, bool) or kwh <= 0:
+            continue
+        iso = datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+        session = {"id": f"home-{int(ts)}", "created": iso, "vehicle": "", "chargedEnergy": float(kwh)}
+        if not rec.get("offen"):
+            session["finished"] = iso
+        if isinstance(rec.get("solar_pct"), (int, float)):
+            session["solarPercentage"] = float(rec["solar_pct"])
+        if isinstance(rec.get("kosten"), (int, float)):
+            session["price"] = float(rec["kosten"])
+        result.append(session)
+    return result
+
+
 HOME_RECONCILE_MIN_KWH = 0.05
 
 

@@ -106,3 +106,12 @@ async def test_dienst_ist_registriert_und_liefert_antwort(hass):
         blocking=True, return_response=True,
     )
     assert resp["applied"] is False and "fahrzeuge" in resp
+
+
+async def test_ohne_evcc_liefert_das_panel_die_heim_sessions(hass):
+    """Issue #127: ohne evcc-Client kommen die eigenen Heim-Sessions in evccs Form."""
+    c = await _setup(hass, [])
+    c._evcc_client = None
+    c.data["home_sessions"] = [{"ts": 1798320900.0, "kwh": 35.24, "solar_pct": 0.0, "kosten": 8.95}]
+    sessions = await c.async_get_evcc_sessions()
+    assert len(sessions) == 1 and sessions[0]["chargedEnergy"] == 35.24 and sessions[0]["price"] == 8.95

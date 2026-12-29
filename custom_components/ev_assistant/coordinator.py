@@ -262,6 +262,7 @@ from .engine import (
     home_charging_tick_split,
     home_session_continues,
     home_session_solar_and_cost,
+    home_sessions_as_evcc_sessions,
     house_weekday_usage_profile,
     intervals_contain,
     intervals_coverage_s,
@@ -2013,7 +2014,10 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         anders als _refresh_evcc_sessions() fuers periodische Aggregat in
         self._evcc_session_sums."""
         if self._evcc_client is None:
-            return []
+            # Ohne evcc (Methode generisch) gibt es kein Ladelogbuch: die eigenen
+            # Heim-Sessions in evccs Form liefern, sonst fehlt das Heimladen in
+            # "Laden & Kosten" (Issue #127).
+            return home_sessions_as_evcc_sessions(self.data.get("home_sessions"))
         return await self._evcc_client.async_get_sessions()
 
     def evcc_live_attrs(self) -> dict:
