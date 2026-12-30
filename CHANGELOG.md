@@ -2,11 +2,17 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.1.3-beta.9] - 2026-12-30
+
+### Added
+
+- **Glow card as a dashboard card, switchable in the panel** (issue #12). In the panel under *Settings → Dashboard card* (administrators only) you can switch the card on: EV Assistant then loads it on every Home Assistant page, so `type: custom:mg-car-dashboard` works on normal dashboards without adding a Lovelace resource (use `ev_assistant_entry` / the card options as described in the wiki). The switch is off by default and applies to the whole instance; switching it off takes effect on the next page load. It is stored in `.storage/ev_assistant.settings`. If you already load the card as a resource from HACS or `/config/www`, leave the switch off (or remove that resource); two copies are harmless, the first one loaded wins. New WebSocket commands `ev_assistant/settings_get` (all users) and `ev_assistant/settings_set` (administrators), listed in `docs/stable-interfaces.md`. Card version 4.1.0.
+
 ## [1.1.3-beta.8] - 2026-12-30
 
 ### Changed
 
-- **The Glow card now lives in this repository** (issue #12). Until now EV Assistant copied the card from deepblue120's own repository (`glow-dashboard`) and updated it automatically. From now on the card is part of EV Assistant and is maintained here, by deepblue120 (the author of the card, now a contributor of this project) and weskona together; the history up to v4.0.14 stays in `glow-dashboard`. The card looks and works exactly as before (the file is unchanged, still v4.0.14). The automatic copying (`GLOW_VERSION`, the workflows "Sync Glow card" and "Glow sync check") is gone; the workflow "Glow card check" now checks every change of the card (valid JavaScript, all texts translated). The license of the card (MIT, deepblue120) and of the bundled font (SIL OFL) are part of the integration (`frontend/LICENSE-glow-card.txt`, `frontend/OFL-Outfit.txt`); changes of the card are listed in `docs/glow-card/CHANGELOG.md`; the README names deepblue120 under credits. If you load the card separately as a Lovelace resource from `glow-dashboard`, you can keep doing so; a switch to load the bundled card on dashboard pages follows in a later beta.
+- **The Glow card now lives in this repository** (issue #12). Until now EV Assistant copied the card from deepblue120's own repository (`glow-dashboard`) and updated it automatically. From now on the card is part of EV Assistant and is maintained here, by deepblue120 (the author of the card, now a contributor of this project) and weskona together; the history up to v4.0.14 stays in `glow-dashboard`. The card looks and works exactly as before (the file is unchanged, still v4.0.14). The automatic copying (`GLOW_VERSION`, the workflows "Sync Glow card" and "Glow sync check") is gone; the workflow "Glow card check" now checks every change of the card (valid JavaScript, all texts translated). The license of the card (MIT, deepblue120) and of the bundled font (SIL OFL) are part of the integration (`frontend/LICENSE-glow-card.txt`, `frontend/OFL-Outfit.txt`); changes of the card are listed in `docs/glow-card/CHANGELOG.md`; the README names deepblue120 under credits. If you load the card separately as a Lovelace resource from `glow-dashboard`, you can keep doing so; the switch to load the bundled card on dashboard pages comes with 1.1.3-beta.9.
 
 ## [1.1.3-beta.7] - 2026-12-30
 
