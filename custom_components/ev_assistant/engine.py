@@ -2376,7 +2376,9 @@ def plug_departure_stats(
       ab `p10_min_n` Nicht-Ausreissern das 10. Perzentil (Nearest-Rank).
     - konfidenz: Anteil ALLER gueltigen Messungen innerhalb von min_dev_min um
       ihren Median.
-    - frueh_roh: fruehester GUELTIGER Wert INKLUSIVE Ausreisser, ab
+    - frueh_roh: fruehester GUELTIGER Wert INKLUSIVE Ausreisser (ab `p10_min_n`
+      Messungen ohne die fruehesten 10 %, soweit diese fruehe Ausreisser sind --
+      ein einzelner Ausreisser setzt dann nicht die Frist, Issue #138), ab
       `min_samples` gueltigen Messungen gesetzt -- auch bei "uneinheitlich", wo
       der fruehe Rand am meisten zaehlt (`frueh` blendet Ausreisser aus: bei
       5 x 07:00 + 3 x 05:30 stuende `frueh` sonst bei 07:00, obwohl das Auto
@@ -2420,7 +2422,18 @@ def plug_departure_stats(
     if n < min_samples:
         result["status"] = "nicht_belastbar"
         return result
-    result["frueh_roh_min"] = min(values)
+    # Ab p10_min_n Messungen bleiben die fruehesten 10 % der Messungen aussen vor,
+    # soweit es FRUEHE AUSREISSER sind (Issue #138: ein einziger Ausreisser um
+    # 00:06 unter 11 Messungen setzte die Frist, 9 Stunden vor allen anderen).
+    # Mehrere fruehe Tage (mehr als 10 %) zaehlen weiter.
+    ordered_all = sorted(values)
+    skip = 0
+    if n >= p10_min_n:
+        skip = min(
+            n // 10,
+            sum(1 for v in values if abs(v - median) > threshold and v < median),
+        )
+    result["frueh_roh_min"] = ordered_all[skip]
     result["frueh_roh"] = _fmt_minutes(result["frueh_roh_min"])
     if result["konfidenz"] < consistency_min or result["n_ausreisser"] / n > max_outlier_share:
         result["status"] = "uneinheitlich"
