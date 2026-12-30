@@ -1,0 +1,26 @@
+name: Wiki check
+
+# Prueft die Wiki-Quellen in docs/wiki/ bei jeder Aenderung (Links, Anker, Bilder, Mermaid, DE/EN-Paare).
+# Das Wiki selbst wird erst nach dem Merge nach main synchronisiert (wiki-sync.yml).
+
+on:
+  pull_request:
+    paths:
+      - "docs/wiki/**"
+      - "scripts/check_wiki.py"
+  push:
+    branches: [beta]
+    paths:
+      - "docs/wiki/**"
+      - "scripts/check_wiki.py"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Wiki pruefen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check_wiki.py
