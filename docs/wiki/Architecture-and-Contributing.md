@@ -41,7 +41,7 @@ pytest tests -q
 
 **End-to-end in a real HA instance (no car needed):**
 - External charge: call `ev_assistant.simulate_event` with `config_entry_id`, `soc_start: 32`, `soc_end: 74`. Expect a notification and `binary_sensor ... External Charge Detection Open` to turn on. Confirm via the panel.
-- Trip: call `ev_assistant.simulate_trip` with `config_entry_id`, `km: 12.5`. Confirm via the panel, then call `export_fahrtenbuch` and verify the CSV in `www/`.
+- Trip: call `ev_assistant.simulate_trip` with `config_entry_id`, `km: 12.5`. Confirm via the panel, then call `export_fahrtenbuch` (Developer tools → Actions, with response) and verify the CSV text in the response.
 
 ## Walkthrough: adding a new sensor
 

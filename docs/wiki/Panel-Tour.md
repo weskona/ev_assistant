@@ -66,7 +66,7 @@ The card has four pages, switched in the bar at the top:
 - **Period**: day, week, month, year or total, with previous/next navigation.
 - **Charged**: bars per day by source (home PV, home grid, external AC, external DC), plus energy, costs, average price, distance, consumption and EUR/100 km — each compared with the previous period.
 - **Breakdown**: kWh, cost and price per source, including charging-card fees. Home PV is valued at the feed-in tariff, the rest of the home cost counts as grid.
-- **Charges in the period**: sortable by date, amount or cost; tap one to open it.
+- **Charges in the period**: sortable by date, amount or cost; tap one to open it. Home charging without evcc (generic wallbox method) is listed too, since 1.1.3; sessions that begin after the update also show start time, duration and SoC at start and end (earlier ones show the end time only).
 - **Combustion-car comparison**: savings in the period and since setup, EUR/100 km against the combustion car, liters and CO₂ saved (from the settings of the comparison, see [Configuration](Configuration)).
 
 ## Settings
@@ -114,8 +114,15 @@ The card has four pages, switched in the bar at the top:
     29.12.2026 14:00 – 31.12.2026   ▨ from calendar
   ```
 - **Vehicle image**: upload an optional picture (JPEG/PNG/WebP, up to 10 MB); metadata such as GPS is removed. The image goes through Home Assistant's standard upload and the `set_vehicle_image` / `clear_vehicle_image` services (see [Services](Services); the contract for external cards is on [Sensors and Entities](Sensors-and-Entities#vehicle-image-for-external-cards)).
-- **Data**: *Backup* downloads the complete persistent data (trip log, charge history, charging cards, maintenance plan, all "since setup" anchors, event log — never the configuration) as a JSON file; *Restore* reads such a file back and replaces everything (a safety backup is taken first and the integration reloads, see `export_backup` / `restore_backup` on [Services](Services)). The **trip log** can be exported and imported as CSV/JSON. **Key figures since setup** can be reset or corrected by hand if bad sensor data skewed them (not reversible, see `reset_lifetime_kpis`).
-- **Event log**: the last ~14 days of the persistent event log (mode changes, detected/confirmed/discarded charges and trips, repair-issue transitions) as a live view and as a download for bug reports (see `export_event_log` on [Services](Services)).
+- **Data**: *Backup* (administrators only) downloads the complete persistent data (trip log, charge history, charging cards, maintenance plan, all "since setup" anchors, event log — never the configuration) as a JSON file; *Restore* reads such a file back and replaces everything (a safety backup is taken first and the integration reloads, see `export_backup` / `restore_backup` on [Services](Services)). The **trip log** can be exported and imported as CSV/JSON. **Key figures since setup** can be reset or corrected by hand if bad sensor data skewed them (not reversible, see `reset_lifetime_kpis`).
+- **Event log**: the last ~14 days of the persistent event log (mode changes, detected/confirmed/discarded charges and trips, repair-issue transitions) as a live view and as a download for bug reports (see `export_event_log` on [Services](Services)). Administrators only since 1.1.3; other users do not see this block.
+- **Dashboard card** (administrators only, since 1.1.3): see below.
+
+## Dashboard card and who sees what
+
+The panel is the Glow card, which now lives in this repository (author: [deepblue120](https://github.com/deepblue120), who maintains it here together with weskona; the history up to v4.0.14 stays in `glow-dashboard`). Under *Settings → Dashboard card* an administrator can switch the card **on**: EV Assistant then loads it on every Home Assistant page, so `type: custom:mg-car-dashboard` works on normal dashboards without a Lovelace resource (add `car: {ev_assistant_entry: <config entry ID>}` or the card options as in the card's own settings). The switch is **off by default** and applies to the whole instance; switching it off takes effect on the next page load. If you already load the card as a resource from `glow-dashboard`, HACS or `/config/www`, leave the switch off or remove that resource (two copies are harmless, the first one loaded wins). The setting is stored in `.storage/ev_assistant.settings`.
+
+**Who sees what:** every logged-in Home Assistant user can use the panel, so every user sees the trip log (with start and destination places) and the charge history in it. Administrators only: backup, restore, resetting the key figures, the event log and the dashboard-card switch (services `export_backup`, `restore_backup`, `reset_lifetime_kpis`, `export_event_log` and the event-log command refuse other users; automations and scripts without a user still work). Exports are never written to `/config/www`, because Home Assistant serves that folder without login; the panel saves them through your logged-in connection.
 
 ## What happened to the classic panel
 
