@@ -3126,6 +3126,10 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
             else:
                 self._home_tick_acc = None
         elif was_home and not self._home:
+            # Start der Session fuer den generischen Record unten (Issue #127):
+            # Startzeit und SoC beim Start, bevor beide zurueckgesetzt werden.
+            generic_start_ts = self._home_session_start_ts
+            generic_start_soc = self._capacity_anchor_soc
             self._home_session_start_ts = None
             sample = self._calibrator.end(self._soc, self._wallbox_energy)
             if sample is not None:
@@ -3206,6 +3210,14 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
                         "solar_pct": round(100.0 * acc["solar_kwh"] / total_kwh, 1),
                         "kosten": round(acc["kosten"], 2),
                     }
+                    # Start und SoC (Issue #127): nur, wenn die Session in dieser
+                    # Laufzeit begann (nach einem Neustart sind beide unbekannt).
+                    now_ts = session_rec["ts"]
+                    if generic_start_ts is not None and 0 < now_ts - generic_start_ts <= 48 * 3600:
+                        session_rec["start_ts"] = round(generic_start_ts, 1)
+                    if generic_start_soc is not None and self._soc is not None and self._soc >= generic_start_soc:
+                        session_rec["soc_start"] = round(generic_start_soc, 1)
+                        session_rec["soc_end"] = round(self._soc, 1)
                     self.hass.async_create_task(self._record_home_session(session_rec))
 
     def _process_home_tick(self) -> None:

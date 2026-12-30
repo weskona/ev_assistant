@@ -3966,8 +3966,10 @@ def home_sessions_as_evcc_sessions(records: list) -> list:
     (created/finished/chargedEnergy/solarPercentage/price), damit "Laden &
     Kosten" sie wie evcc-Sessions anzeigt und in Energie, Kosten, Ø Preis und
     Heim PV/Netz mitrechnet (Issue #127). "ts" ist der Zeitpunkt des Eintrags
-    (Ende bzw. letzter Zwischenstand); eine Dauer kennt der Eintrag nicht, das
-    Panel zeigt sie dann nicht an. Offene Sessions bekommen kein "finished".
+    (Ende bzw. letzter Zwischenstand). Neuere Eintraege tragen zusaetzlich
+    "start_ts", "soc_start" und "soc_end": daraus werden Beginn (created), Dauer
+    und SoC-Hub; aeltere Eintraege kennen nur das Ende, das Panel zeigt dann
+    weder Dauer noch SoC. Offene Sessions bekommen kein "finished".
     Neueste zuerst, wie die Eingabe; Eintraege ohne gueltigen Zeitstempel
     oder ohne Energie werden ausgelassen."""
     result = []
@@ -3981,9 +3983,18 @@ def home_sessions_as_evcc_sessions(records: list) -> list:
         if not isinstance(kwh, (int, float)) or isinstance(kwh, bool) or kwh <= 0:
             continue
         iso = datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
-        session = {"id": f"home-{int(ts)}", "created": iso, "vehicle": "", "chargedEnergy": float(kwh)}
+        start = rec.get("start_ts")
+        if isinstance(start, (int, float)) and not isinstance(start, bool) and 0 < start < ts:
+            created = datetime.fromtimestamp(start, tz=timezone.utc).isoformat()
+        else:
+            created = iso
+        session = {"id": f"home-{int(ts)}", "created": created, "vehicle": "", "chargedEnergy": float(kwh)}
         if not rec.get("offen"):
             session["finished"] = iso
+        for src, dst in (("soc_start", "socStart"), ("soc_end", "socEnd")):
+            value = rec.get(src)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                session[dst] = float(value)
         if isinstance(rec.get("solar_pct"), (int, float)):
             session["solarPercentage"] = float(rec["solar_pct"])
         if isinstance(rec.get("kosten"), (int, float)):

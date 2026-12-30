@@ -2,6 +2,12 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.1.3-beta.6] - 2026-12-30
+
+### Added
+
+- **Home charging without evcc now shows start time, duration and SoC in "Laden & Kosten"** (issue #127, follow-up by @markusdlugi). Sessions of the generic method were listed with their end time only. EV Assistant now also stores the start time and the SoC at the start and at the end of the session (new optional fields `start_ts`, `soc_start`, `soc_end` in `home_sessions`), and the panel receives them as start (so the duration follows), `socStart` and `socEnd`. Only sessions that begin after the update get these fields; earlier sessions cannot be reconstructed and keep showing the end time. A session that was running during a restart has no start (the start is unknown) and no SoC. The SoC is omitted if it is not plausible (end below start), and it is only as exact as the vehicle's SoC sensor at that moment.
+
 ## [1.1.3-beta.5] - 2026-12-30
 
 ### Fixed
