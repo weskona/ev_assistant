@@ -2,6 +2,12 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.1.3-beta.10] - 2026-12-30
+
+### Changed
+
+- **No more HA Core warning "custom integration 'ev_assistant' has an update listener and should use it for scheduling a reload"** (it stops working in Home Assistant 2026.12). The update listener that only reloaded the entry is gone; the reload is now triggered explicitly where the settings change: when you finish the options flow, and when the weekly full charge, the evcc target SoC maximum or the minimum solar share is changed from the panel. Behaviour is the same as before, and the minimum Home Assistant version stays 2024.4. Preparation for the HACS default store.
+
 ## [1.1.3-beta.9] - 2026-12-30
 
 ### Added
