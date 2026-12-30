@@ -70,3 +70,31 @@ async def test_backup_restore_und_reset_nur_fuer_admins(hass):
         context=Context(user_id="admin"),
     )
     assert res == {}
+
+
+def test_ereignisprotokoll_ws_nur_fuer_admins():
+    from custom_components.ev_assistant import websocket_api as ws
+
+    conn = MagicMock()
+    conn.user.is_admin = False
+    with pytest.raises(Unauthorized):
+        ws._handle_event_log(MagicMock(), conn, {"id": 1, "type": "ev_assistant/event_log", "config_entry_id": "x"})
+
+
+async def test_export_event_log_dienst_nur_fuer_admins(hass):
+    from homeassistant.core import Context
+
+    from custom_components.ev_assistant import _register_services
+    from custom_components.ev_assistant.const import DOMAIN
+
+    _register_services(hass)
+
+    async def _get(uid):
+        return MagicMock(is_admin=False)
+
+    hass.auth.async_get_user = _get
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN, "export_event_log", {"config_entry_id": "x"}, blocking=True,
+            return_response=True, context=Context(user_id="u"),
+        )

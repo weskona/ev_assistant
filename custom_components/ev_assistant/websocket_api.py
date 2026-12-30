@@ -45,6 +45,7 @@ async def _handle_evcc_sessions(hass: HomeAssistant, connection, msg) -> None:
 EVENT_LOG_COMMAND_TYPE = "ev_assistant/event_log"
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): EVENT_LOG_COMMAND_TYPE,
     vol.Required("config_entry_id"): str,

@@ -777,6 +777,7 @@ def _register_services(hass: HomeAssistant) -> None:
         return {}
 
     async def _handle_export_event_log(call: ServiceCall) -> dict:
+        await _require_admin(call)
         coordinator = _coordinator_for(hass, call.data["config_entry_id"])
         return await coordinator.async_export_event_log() if coordinator else {}
 

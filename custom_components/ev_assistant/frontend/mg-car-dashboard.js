@@ -6,7 +6,7 @@
  */
 
 window.customCards = window.customCards || [];
-const VERSION = "4.1.1";
+const VERSION = "4.1.2";
 // merkt sich den letzten Wechsel der Adresse (auch wenn die Karte dabei aus- und neu eingehängt wird, z. B. durch Detailfenster)
 const NAV = (window.__glowCarNav = window.__glowCarNav || (() => {
   const n = { cur: location.pathname, t: 0 };
@@ -2620,6 +2620,8 @@ class MgCarDashboard extends HTMLElement {
   }
   _render_log() {
     const el = this.shadowRoot.getElementById("slog");
+    el.hidden = !this._hass?.user?.is_admin;   // Ereignisprotokoll nur für Administratoren
+    if (el.hidden) return;
     if (!el.querySelector(".sloglist")) {
       el.innerHTML = this._hd(T("Ereignisprotokoll"), `<button class="sbt" data-act="set" data-k="log-dl">${icon("mdi:file-download-outline")}${T("Herunterladen")}</button>`)
         + `<div class="pnote">${T("Die letzten ca. 14 Tage: Moduswechsel, erkannte Fremdladungen und Fahrten, Probleme.")}</div>
