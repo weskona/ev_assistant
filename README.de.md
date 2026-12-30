@@ -19,7 +19,7 @@ Eine umfassende **EV-Überwachungs-Integration für Home Assistant**. EV Assista
 
 ## Screenshots
 
-Das Glow-Panel mit Demodaten (Screenshots aus dem Projekt der [Glow-Karte](https://github.com/deepblue120/glow-dashboard)):
+Das Glow-Panel mit Demodaten (Screenshots der [Glow-Karte](docs/glow-card/CHANGELOG.md) von deepblue120):
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/weskona/ev_assistant/main/docs/screenshots/uebersicht.png" alt="Übersicht des Glow-Panels" width="100%">
@@ -57,7 +57,7 @@ EV Assistant ist **ab Version 1.0 stabil**. Innerhalb von 1.x ändern sich die f
 - die **Config-Flow- und Optionsschlüssel** (bestehende Installationen laufen ohne Neukonfiguration weiter),
 - die **WebSocket-Befehle** `ev_assistant/*` und die `api_version` der Panel-Konfiguration (der Vertrag mit der Glow-Karte).
 
-Was sich noch ändern kann: die Zahlen hinter der automatischen Steuerung (Schwellen, Schätzungen und Empfehlungen werden anhand von Rückmeldungen aus dem Alltag nachjustiert), neue Sensoren, Attribute und Dienste kommen hinzu (additiv, nicht inkompatibel) und das Panel — es ist die Karte aus [glow-dashboard](https://github.com/deepblue120/glow-dashboard), einem eigenen Projekt, das in dieses Repository synchronisiert wird.
+Was sich noch ändern kann: die Zahlen hinter der automatischen Steuerung (Schwellen, Schätzungen und Empfehlungen werden anhand von Rückmeldungen aus dem Alltag nachjustiert), neue Sensoren, Attribute und Dienste kommen hinzu (additiv, nicht inkompatibel) und das Panel — die Glow-Karte von [deepblue120](https://github.com/deepblue120), die seit 1.1.3-beta.8 in diesem Repository liegt und hier von uns beiden gepflegt wird (frühere Geschichte: [glow-dashboard](https://github.com/deepblue120/glow-dashboard)).
 
 Entwickelt wurde primär gegen **eine reale Installation**: ein Stellantis-basiertes Fahrzeug (SoC über die Cloud-Integration des Herstellers), eine evcc-Version, eine Wallbox. Meldungen von anderen Installationen haben seitdem mehrere Korrekturen geprägt — z.B. ein VW ID.3 mit anderer SoC-Quelle und eine go-e-Wallbox —, trotzdem bleibt das nur ein schmaler Ausschnitt des angestrebten „jedes Fahrzeug, jede evcc-Version, jede Wallbox"-Spektrums. Feedback von anderen Fahrzeugen, SoC-Meldeverhalten, evcc-Versionen und Wallboxen ist ausdrücklich erwünscht, nicht nur geduldet.
 
@@ -79,7 +79,7 @@ Ein paar bekannte Grenzen, unverblümt:
 - **Kostenvergleich** — vergleicht die gesamten EV-Ausgaben gegen einen vergleichbaren Verbrenner, mit automatischer oder Live-Kraftstoffpreis-Ermittlung.
 - **Automatische evcc-Modus-/SoC-Steuerung** — steuert optional evccs Lademodus aus eurem eigenen Nutzungsprofil, inklusive Echtzeit-PV-Überschuss-Übersteuerung, wirtschaftlicher Kappung des Netz-Zuschusses und Speicher-Priorität.
 - **Fahrten-Import** — historische Fahrten aus einer anderen Fahrtenbuch-App/einem Export bulk-importieren.
-- **Seitenleisten-Panel** — der Seitenleisten-Eintrag „EV Assistant“ zeigt die [Glow-Karte](https://github.com/deepblue120/glow-dashboard), die aus deren eigenem Repository nachgezogen wird; keine Lovelace-Einrichtung nötig. Die Oberfläche gibt es auf Deutsch und Englisch, die Schrift ist in der Karte eingebettet (keine Anfrage an Google Fonts). Seit 0.99.76 ist es das einzige Panel: das frühere klassische Panel und seine Einstellungen „Sichtbare Tabs“ / „Panel anpassen“ sind entfallen.
+- **Seitenleisten-Panel** — der Seitenleisten-Eintrag „EV Assistant“ zeigt die [Glow-Karte](docs/glow-card/CHANGELOG.md) von [deepblue120](https://github.com/deepblue120), die in diesem Repository gepflegt wird; keine Lovelace-Einrichtung nötig. Die Oberfläche gibt es auf Deutsch und Englisch, die Schrift ist in der Karte eingebettet (keine Anfrage an Google Fonts). Seit 0.99.76 ist es das einzige Panel: das frühere klassische Panel und seine Einstellungen „Sichtbare Tabs“ / „Panel anpassen“ sind entfallen.
 - **Multi-Fahrzeug-Unterstützung** — ein Integrations-Eintrag je Fahrzeug, mit Fahrzeug-Umschalter im Panel.
 - **Diagnose & Repair-Issues** — ein herunterladbarer, geschwärzter Zustands-Snapshot, sowie Repair-Issues, wenn eine Quell-Entität veraltet.
 - **Leasing-Kilometerbudget, Ladekarten und Fahrzeugwartung** — alles vollständig optional, panel-verwaltet.
@@ -156,6 +156,8 @@ MIT — siehe [LICENSE](LICENSE).
 ## Danksagung & Support
 
 Erstellt und gepflegt von [@weskona](https://github.com/weskona).
+
+Die **Glow-Karte** (die Oberfläche des Panels) stammt von [@deepblue120](https://github.com/deepblue120), der sie als Contributor in diesem Repository weiterentwickelt; sie steht unter der MIT-Lizenz (`custom_components/ev_assistant/frontend/LICENSE-glow-card.txt`). Die in der Karte eingebettete Schrift Outfit steht unter der SIL Open Font License 1.1 (`OFL-Outfit.txt`). Die Geschichte bis v4.0.14 steht in [glow-dashboard](https://github.com/deepblue120/glow-dashboard).
 
 Das App-Icon basiert auf dem „ev-station"-Glyph von Material Design Icons
 (https://pictogrammers.com/library/mdi/), © Pictogrammers, lizenziert unter

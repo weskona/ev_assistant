@@ -29,6 +29,14 @@ Risky changes (for example to stored data) first go to the long-lived branch `be
 3. Further fixes during the beta phase raise `N`. When the beta has proven itself, the change goes to `main` with the stable version `X.Y.Z` (and a `## [X.Y.Z]` section), which creates the stable release.
 4. Keep `beta` current by merging `main` into it after each stable release.
 
+## The Glow card
+
+The panel's interface, the Glow card (`custom_components/ev_assistant/frontend/mg-car-dashboard.js`), was written by [deepblue120](https://github.com/deepblue120) and has lived in this repository since 1.1.3-beta.8; there is no synchronisation with another repository any more. Changes to the card are normal pull requests (target `beta`, see above):
+
+- Add an entry to [docs/glow-card/CHANGELOG.md](docs/glow-card/CHANGELOG.md) and raise `VERSION` at the top of the card.
+- Every text goes through `T("…")` with an English entry in `I18N.en`; check with `node scripts/glow/check-i18n.mjs` (also `node --check` on the card). The workflow "Glow card check" runs both.
+- The card talks to the integration through the WebSocket commands and the panel configuration (`api_version`, see `docs/stable-interfaces.md`). Changes there belong in the same pull request as the matching change of the integration, and raise `_PANEL_API_VERSION` and `EVA_API_VERSION` together if they are incompatible.
+
 ## Stable interfaces
 
 [docs/stable-interfaces.md](docs/stable-interfaces.md) ([Deutsch](docs/stable-interfaces.de.md)) lists the services, entities, config keys, WebSocket commands and the panel configuration that stay stable within 1.x. It is generated from the code. If you add, rename or remove one of them, run
