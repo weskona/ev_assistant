@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
-from . import images
+from . import glow_card, images
 from . import websocket_api as ev_websocket_api
 from .const import (
     CONF_EVCC_VEHICLE_NAME,
@@ -667,6 +667,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ev_websocket_api.async_register(hass)
         domain_data[_WEBSOCKET_REGISTERED] = True
     await _async_register_panel(hass, entry)
+    await glow_card.async_setup_glow_card(hass, glow_card.integration_version(hass))
     return True
 
 
@@ -1195,6 +1196,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # deshalb nur auf verbleibende Coordinators pruefen.
         if not any(isinstance(v, EvAssistantCoordinator) for v in hass.data[DOMAIN].values()):
             _async_unregister_panel(hass)
+            glow_card.async_unload_glow_card(hass)
             for service in (
                 SERVICE_LOG, SERVICE_DISCARD, SERVICE_SIMULATE, SERVICE_EDIT, SERVICE_DELETE,
                 SERVICE_LOG_TRIP, SERVICE_DISCARD_TRIP, SERVICE_EXPORT_TRIPS, SERVICE_EXPORT_EVENT_LOG,

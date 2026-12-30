@@ -216,11 +216,13 @@ Gespeichert im Config-Entry (`data`/`options`). Bestehende Installationen laufen
 
 ## WebSocket-Befehle
 
-Jeder Befehl nimmt `config_entry_id`. Sie sind die Schnittstelle von Panel und Glow-Karte.
+Jeder Befehl nimmt `config_entry_id`, außer `ev_assistant/settings_get` und `ev_assistant/settings_set` (Einstellungen der ganzen Instanz: die Glow-Karte als Dashboard-Karte; `settings_set` nur für Administratoren). Sie sind die Schnittstelle von Panel und Glow-Karte.
 
 - `ev_assistant/charges`
 - `ev_assistant/evcc_sessions`
 - `ev_assistant/event_log`
+- `ev_assistant/settings_get`
+- `ev_assistant/settings_set`
 - `ev_assistant/trips`
 - `ev_assistant/urlaub`
 
