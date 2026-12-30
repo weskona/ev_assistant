@@ -160,14 +160,15 @@ def config_keys() -> list[tuple[str, str, str]]:
 
 def websocket_commands() -> list[str]:
     cmds = []
-    for node in _parse(COMP / "websocket_api.py").body:
-        if (
-            isinstance(node, ast.Assign)
-            and isinstance(node.value, ast.Constant)
-            and isinstance(node.value.value, str)
-            and node.value.value.startswith("ev_assistant/")
-        ):
-            cmds.append(node.value.value)
+    for name in ("websocket_api.py", "glow_card.py"):
+        for node in _parse(COMP / name).body:
+            if (
+                isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)
+                and node.value.value.startswith("ev_assistant/")
+            ):
+                cmds.append(node.value.value)
     return sorted(cmds)
 
 
@@ -250,7 +251,11 @@ TEXT = {
         "col_step": "Step",
         "col_kind": "Required",
         "ws": "WebSocket commands",
-        "ws_note": "Every command takes `config_entry_id`. They are the interface of the panel and the Glow card.",
+        "ws_note": (
+            "Every command takes `config_entry_id`, except `ev_assistant/settings_get` and `ev_assistant/settings_set` "
+            "(instance-wide settings: the Glow card as dashboard card; `settings_set` is for administrators). "
+            "They are the interface of the panel and the Glow card."
+        ),
         "panel": "Panel configuration",
         "panel_note": (
             "The panel hands this configuration to the Glow card. `api_version` is raised on every incompatible "
@@ -311,7 +316,11 @@ TEXT = {
         "col_step": "Schritt",
         "col_kind": "Pflicht",
         "ws": "WebSocket-Befehle",
-        "ws_note": "Jeder Befehl nimmt `config_entry_id`. Sie sind die Schnittstelle von Panel und Glow-Karte.",
+        "ws_note": (
+            "Jeder Befehl nimmt `config_entry_id`, außer `ev_assistant/settings_get` und `ev_assistant/settings_set` "
+            "(Einstellungen der ganzen Instanz: die Glow-Karte als Dashboard-Karte; `settings_set` nur für Administratoren). "
+            "Sie sind die Schnittstelle von Panel und Glow-Karte."
+        ),
         "panel": "Panel-Konfiguration",
         "panel_note": (
             "Das Panel reicht diese Konfiguration an die Glow-Karte weiter. `api_version` wird bei jeder "
