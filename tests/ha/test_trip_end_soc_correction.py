@@ -45,7 +45,7 @@ async def test_correct_bestaetigte_fahrt_wird_korrigiert(hass, coordinators):
     weekday = dt_util.as_local(dt_util.utc_from_timestamp(1000.0)).date().weekday()
     _seed_last_trip(coordinator, 1000.0, 1300.0, 29.0)
 
-    coordinator._maybe_correct_last_trip_end_soc(28.0, 1300.0 + 3600.0)
+    coordinator._maybe_correct_last_trip_end_soc(28.0, 1300.0 + 1200.0)
 
     fixed = coordinator.data["fahrten"][0]
     assert fixed["soc_end"] == 28.0
@@ -68,7 +68,7 @@ async def test_correct_offene_fahrt_wird_direkt_nachgetragen(hass, coordinators)
     coordinator.data["pending_trips"] = [pend]
     _seed_last_trip(coordinator, 1000.0, 1300.0, 29.0)
 
-    coordinator._maybe_correct_last_trip_end_soc(28.0, 1300.0 + 3600.0)
+    coordinator._maybe_correct_last_trip_end_soc(28.0, 1300.0 + 1200.0)
 
     fixed = coordinator.data["pending_trips"][0]
     assert fixed["soc_end"] == 28.0
@@ -102,3 +102,35 @@ async def test_correct_zu_grosser_ruckgang_bleibt_unangetastet(hass, coordinator
 async def test_correct_ohne_vorherige_fahrt_ist_no_op(hass, coordinators):
     coordinator, _ = await _make_coordinator(hass, coordinators, "tesc5")
     coordinator._maybe_correct_last_trip_end_soc(28.0, 1000.0)  # keine Exception, einfach nichts zu tun
+
+
+async def test_spaeter_rueckgang_wird_nicht_mehr_der_vorigen_fahrt_zugeschlagen(hass, coordinators):
+    """Issue #135: ein Rueckgang 1h45 nach Fahrtende gehoert zur naechsten Fahrt."""
+    coordinator, _ = await _make_coordinator(hass, coordinators, "tesc9")
+    rec = {"start_ts": 1000.0, "end_ts": 1300.0, "km": 10.0, "soc_start": 70.0, "soc_end": 63.0,
+           "delta_soc": -7.0, "verbrauch_kwh": 4.0, "erfasst_ts": 1300}
+    coordinator.data["fahrten"] = [rec]
+    _seed_last_trip(coordinator, 1000.0, 1300.0, 63.0)
+    coordinator._maybe_correct_last_trip_end_soc(62.0, 1300.0 + 6300.0)
+    assert coordinator.data["fahrten"][0]["soc_end"] == 63.0
+
+
+async def test_start_soc_und_verlauf_ueber_den_detektor(hass, coordinators):
+    """Issue #135 End-zu-Ende: SoC kommt wenige ms vor dem Kilometerstand."""
+    import time
+
+    coordinator, _ = await _make_coordinator(hass, coordinators, "tesc10")
+    now = time.time()
+    _seed_last_trip(coordinator, now - 20000, now - 8000, 63.0)
+    coordinator.data["soc_history"] = [[now - 840, 62.0]]
+    coordinator._soc = 59.0
+    coordinator._record_soc_sample(59.0, now)
+    from custom_components.ev_assistant.engine import trip_start_soc
+
+    assert trip_start_soc(
+        coordinator.data["soc_history"], now, coordinator._soc,
+        coordinator.data["last_trip_end_ts"], coordinator.data["last_trip_end_soc"], 7200.0,
+    ) == 63.0
+    # gleiche Werte nicht doppelt gemerkt, Laenge begrenzt
+    coordinator._record_soc_sample(59.0, now + 1)
+    assert len(coordinator.data["soc_history"]) == 2

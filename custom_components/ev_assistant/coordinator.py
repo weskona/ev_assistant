@@ -181,6 +181,7 @@ from .const import (
     RANGE_MIN_TOTAL_KM,
     RANGE_TEMP_SIGMA_C,
     RANGE_WINDOW_DAYS,
+    SOC_HISTORY_MAX_ENTRIES,
     STORAGE_KEY,
     STORAGE_VERSION,
     TANKERKOENIG_GRACE_S,
@@ -192,6 +193,7 @@ from .const import (
     TRIP_CONSUMPTION_MIN_KWH_100KM,
     TRIP_END_SOC_CORRECTION_MAX_DELTA,
     TRIP_END_SOC_CORRECTION_WINDOW_S,
+    TRIP_START_SOC_LOOKBACK_S,
     URLAUB_KALENDER_AHEAD_DAYS,
     URLAUB_KALENDER_BACK_DAYS,
     URLAUB_KALENDER_REFRESH_MIN,
@@ -308,6 +310,7 @@ from .engine import (
     trip_consumption_contribution,
     trip_discharge_pct,
     trip_end_soc_correction,
+    trip_start_soc,
     trip_weekday_kwh_parts,
     update_period_baseline,
     vacation_ranges_add,
@@ -466,6 +469,8 @@ def _empty_data() -> dict:
         "trip_detector_state": None,
         "trip_start_zone": None,
         "trip_start_soc": None,
+        # Letzte SoC-Werte [Zeit, SoC] fuer engine.trip_start_soc() (Issue #135)
+        "soc_history": [],
         "trip_start_temp": None,
         "odo_periods": {},
         "cost_periods": {},
@@ -2749,6 +2754,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         except (ValueError, TypeError):
             return
         self._update_vehicle_discharge(self._soc)
+        self._record_soc_sample(self._soc, dt_util.utcnow().timestamp())
         self._maybe_correct_last_trip_end_soc(self._soc, dt_util.utcnow().timestamp())
         self._maybe_mark_vollladung_erreicht(self._soc, dt_util.utcnow().timestamp())
         self.hass.async_create_task(self._run_detection(fresh=True))
@@ -2981,6 +2987,18 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         self.async_set_updated_data(self.data)
         await self._urlaub_benachrichtigen(changes)
         return payload
+
+    def _record_soc_sample(self, soc: float, ts: float) -> None:
+        """Merkt sich den SoC-Verlauf (nur Wertaenderungen, begrenzt auf
+        SOC_HISTORY_MAX_ENTRIES) fuer engine.trip_start_soc() -- der Start-SoC einer
+        Fahrt ist der SoC VOR dem Fahrtbeginn, nicht der bei der Erkennung
+        (Issue #135). Persistiert, damit ein Neustart ihn nicht verliert."""
+        history = list(self.data.get("soc_history") or [])
+        if history and history[-1][1] == soc:
+            return
+        history.append([ts, soc])
+        self.data["soc_history"] = history[-SOC_HISTORY_MAX_ENTRIES:]
+        self._save_soon()
 
     def _maybe_correct_last_trip_end_soc(self, new_soc: float, ts: float) -> None:
         """Prueft bei JEDEM neuen SoC-Messwert, ob er die zuletzt
@@ -4302,7 +4320,11 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
                 last_trip_end_ort(self.data.get("fahrten"), self.data.get("pending_trips")) or self._person_zone
             )
             self.data["trip_start_zone"] = self._trip_start_zone
-            self._trip_start_soc = self._soc
+            self._trip_start_soc = trip_start_soc(
+                self.data.get("soc_history"), dt_util.utcnow().timestamp(), self._soc,
+                self.data.get("last_trip_end_ts"), self.data.get("last_trip_end_soc"),
+                TRIP_START_SOC_LOOKBACK_S,
+            )
             self.data["trip_start_soc"] = self._trip_start_soc
             self._trip_start_temp = self._outside_temp
             self.data["trip_start_temp"] = self._trip_start_temp

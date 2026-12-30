@@ -618,7 +618,17 @@ TRIP_CONSUMPTION_CHECK_MIN_KM = 5.0
 # (wie viele echte Faelle erwischt werden), NICHT die Sicherheit -- die
 # liefert allein die Prozentpunkt-Schwelle, unabhaengig von der Dauer.
 TRIP_END_SOC_CORRECTION_MAX_DELTA = 1.5
-TRIP_END_SOC_CORRECTION_WINDOW_S = 86400.0
+TRIP_END_SOC_CORRECTION_WINDOW_S = 2700.0
+# Seit 1.1.3-beta.5 (Issue #135) nur noch 45 Minuten statt 24 Stunden: ein
+# Rueckgang, der Stunden nach Fahrtende eintrifft, ist bei Sensoren mit
+# gebuendelten Meldungen (ganze Prozent, ~15 Minuten, SoC und Kilometerstand im
+# selben Paket) meist der Beginn der NAECHSTEN Fahrt (Vorkonditionierung, erstes
+# Stueck der Fahrt) und gehoert dorthin -- siehe engine.trip_start_soc().
+# Rueckschau fuer den Start-SoC einer Fahrt: Rueckgaenge im Stand, die juenger
+# sind, zaehlen zur neuen Fahrt; aeltere (Standby-Verlust) nicht.
+TRIP_START_SOC_LOOKBACK_S = 7200.0
+# Laenge des gemerkten SoC-Verlaufs (Eintraege) fuer engine.trip_start_soc().
+SOC_HISTORY_MAX_ENTRIES = 60
 
 # AC/DC-Einordnung von Fremdladungen (siehe engine.ac_dc_breakdown()): es
 # gibt kein direktes AC/DC-Signal im Fahrtenbuch, daher abgeleitet aus der
