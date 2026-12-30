@@ -7,7 +7,7 @@ die ihre Werte als HA-Entitaet bereitstellt (z.B. WiCAN Pro).
 from __future__ import annotations
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFlow, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
@@ -1104,6 +1104,9 @@ class EvAssistantOptionsFlow(OptionsFlow):
             preserved.pop(CONF_EVCC_LOADPOINT_TITLE, None)
             new_data = {**preserved, **self._data}
             self.hass.config_entries.async_update_entry(self._entry, data=new_data)
+            # kein Update-Listener mehr (HA warnt davor): Neuladen hier ausdruecklich anstossen
+            if self._entry.state is ConfigEntryState.LOADED:
+                self.hass.config_entries.async_schedule_reload(self._entry.entry_id)
             return self.async_create_entry(title="", data={})
 
         return self.async_show_form(

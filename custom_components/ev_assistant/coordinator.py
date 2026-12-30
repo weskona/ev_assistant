@@ -6,7 +6,7 @@ import time
 from datetime import date, datetime, timedelta
 from typing import Callable, Optional
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -778,7 +778,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         # weiter, auch ohne neue Fahrt) verkettet. Vertrags-Identitaet
         # (Start-km + End-Datum, siehe _check_leasing_thresholds()) ebenfalls
         # im Schluessel -- ein Reconfigure loest ohnehin einen kompletten
-        # Coordinator-Reload aus (siehe __init__.py::_async_reload()), das
+        # Coordinator-Reload aus (Reload per async_schedule_reload()), das
         # ist also nur zusaetzliche Absicherung, keine Notwendigkeit.
         self._leasing_cache: Optional[tuple[tuple, dict]] = None
         # Start-Anker (SoC + Wallbox-kWh) einer laufenden Heim-Ladesession,
@@ -6643,7 +6643,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         wuerde beim naechsten Flow-Speichern wieder verschwinden.
         `enabled=None` entfernt den Key wieder (zurueck auf
         DEFAULT_WEEKLY_FULL_CHARGE_ENABLED). async_update_entry() loest
-        ueber den bestehenden Update-Listener automatisch einen Reload aus,
+        (mit dem direkt folgenden async_schedule_reload()) einen Reload aus,
         der die evcc-Modus-/SoC-Ziele neu bewertet -- kein manueller
         _async_apply_evcc_mode_control()-Aufruf hier noetig."""
         new_data = dict(self.entry.data)
@@ -6663,6 +6663,13 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         # sonst bei jedem Umschalten verloren.
         await self._save()
         self.hass.config_entries.async_update_entry(self.entry, data=new_data)
+        self._schedule_entry_reload()
+
+    def _schedule_entry_reload(self) -> None:
+        """Neuladen nach einer Aenderung von entry.data anstossen (es gibt keinen Update-Listener mehr, HA warnt
+        davor). Nur fuer einen geladenen Eintrag."""
+        if self.entry.state is ConfigEntryState.LOADED:
+            self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
 
     async def async_set_evcc_mode_control_target_soc_max(self, target_soc_max: Optional[int]) -> None:
         """Schreibt CONF_EVCC_MODE_CONTROL_TARGET_SOC_MAX direkt in
@@ -6673,8 +6680,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         buffer_km() -- der Options-Flow zeigt so nie einen veralteten Wert.
         `target_soc_max=None` entfernt den Key wieder (zurueck auf
         DEFAULT_EVCC_MODE_CONTROL_TARGET_SOC_MAX). async_update_entry()
-        loest ueber den bestehenden Update-Listener automatisch einen
-        Reload aus, der die evcc-Modus-/SoC-Ziele neu bewertet."""
+        loest einen Reload aus (async_schedule_reload() direkt dahinter), der die evcc-Modus-/SoC-Ziele neu bewertet."""
         new_data = dict(self.entry.data)
         if target_soc_max is None:
             new_data.pop(CONF_EVCC_MODE_CONTROL_TARGET_SOC_MAX, None)
@@ -6686,6 +6692,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         )
         await self._save()
         self.hass.config_entries.async_update_entry(self.entry, data=new_data)
+        self._schedule_entry_reload()
 
     async def async_set_evcc_realtime_override_min_solar_share(self, min_solar_share: Optional[float]) -> None:
         """Schreibt CONF_EVCC_REALTIME_OVERRIDE_MIN_SOLAR_SHARE direkt in
@@ -6706,6 +6713,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         )
         await self._save()
         self.hass.config_entries.async_update_entry(self.entry, data=new_data)
+        self._schedule_entry_reload()
 
     def usage_profile_tomorrow(self) -> Optional[dict]:
         """Wochentags-Bedarf (siehe _effective_vehicle_usage_profile()) fuer

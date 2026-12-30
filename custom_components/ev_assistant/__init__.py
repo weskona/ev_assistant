@@ -670,7 +670,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "EV Assistant: %d alte Exportdatei(en) aus www/ nach %s verschoben (waren ohne Anmeldung abrufbar): %s",
             len(moved), hass.config.path("ev_assistant_exports"), ", ".join(moved),
         )
-    entry.async_on_unload(entry.add_update_listener(_async_reload))
     _register_services(hass)
     domain_data = hass.data.setdefault(DOMAIN, {})
     if not domain_data.get(_WEBSOCKET_REGISTERED):
@@ -679,10 +678,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await _async_register_panel(hass, entry)
     await glow_card.async_setup_glow_card(hass, glow_card.integration_version(hass))
     return True
-
-
-async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
 
 
 def _coordinator_for(hass: HomeAssistant, config_entry_id: str) -> EvAssistantCoordinator | None:
