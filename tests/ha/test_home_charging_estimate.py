@@ -261,3 +261,44 @@ async def test_home_generic_estimate_echte_neue_session_nach_restart_funktionier
     await hass.async_block_till_done()
 
     assert len(coordinator.data["home_sessions"]) == 1
+
+
+async def test_home_generic_record_traegt_start_und_soc(hass, coordinators):
+    """Issue #127: Startzeit und SoC (Start/Ende) landen im Record und kommen im Panel an."""
+    coordinator, _ = await _make_coordinator(hass, coordinators, entry_id="hce_soc", options=_generic_options())
+    coordinator._soc = 50.0
+    coordinator._pv_generation = 100.0
+    coordinator._home_consumption_live_raw = 50.0
+    coordinator._set_wallbox_energy(10.0)
+    coordinator._set_home("on")
+    coordinator._home_session_start_ts -= 7200.0  # Session lief 2 Stunden
+    coordinator._pv_generation = 103.0
+    coordinator._home_consumption_live_raw = 51.0
+    coordinator._wallbox_energy = 12.0
+    coordinator._process_home_tick()
+    coordinator._soc = 58.0
+    coordinator._set_home("off")
+    await hass.async_block_till_done()
+
+    rec = coordinator.data["home_sessions"][0]
+    assert rec["soc_start"] == 50.0 and rec["soc_end"] == 58.0
+    assert 7190 < rec["ts"] - rec["start_ts"] < 7210
+    panel = (await coordinator.async_get_evcc_sessions())[0]
+    assert panel["socStart"] == 50.0 and panel["socEnd"] == 58.0 and panel["created"] != panel["finished"]
+
+
+async def test_home_generic_record_ohne_soc_anstieg_laesst_soc_weg(hass, coordinators):
+    coordinator, _ = await _make_coordinator(hass, coordinators, entry_id="hce_nosoc", options=_generic_options())
+    coordinator._soc = 50.0
+    coordinator._pv_generation = 100.0
+    coordinator._home_consumption_live_raw = 50.0
+    coordinator._set_wallbox_energy(10.0)
+    coordinator._set_home("on")
+    coordinator._wallbox_energy = 12.0
+    coordinator._pv_generation = 103.0
+    coordinator._process_home_tick()
+    coordinator._soc = 49.0  # unplausibel (Rueckgang waehrend Ladung): kein SoC im Record
+    coordinator._set_home("off")
+    await hass.async_block_till_done()
+    rec = coordinator.data["home_sessions"][0]
+    assert "soc_start" not in rec and "soc_end" not in rec

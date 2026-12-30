@@ -21,3 +21,20 @@ def test_ungueltige_eintraege_werden_ausgelassen_reihenfolge_bleibt():
     out = home_sessions_as_evcc_sessions(recs)
     assert [o["chargedEnergy"] for o in out] == [2.0, 1.0]
     assert home_sessions_as_evcc_sessions(None) == []
+
+
+def test_start_und_soc_werden_weitergegeben():
+    out = home_sessions_as_evcc_sessions([
+        {"ts": 1798320900.0, "kwh": 10.0, "start_ts": 1798309500.0, "soc_start": 40.0, "soc_end": 62.5}
+    ])
+    s = out[0]
+    assert s["created"] != s["finished"] and s["socStart"] == 40.0 and s["socEnd"] == 62.5
+    from datetime import datetime
+    assert (datetime.fromisoformat(s["finished"]) - datetime.fromisoformat(s["created"])).total_seconds() == 11400.0
+
+
+def test_ungueltiger_start_wird_ignoriert():
+    out = home_sessions_as_evcc_sessions([
+        {"ts": 1000.0, "kwh": 1, "start_ts": 2000.0}, {"ts": 1000.0, "kwh": 1, "start_ts": True},
+    ])
+    assert all(o["created"] == o["finished"] and "socStart" not in o for o in out)
