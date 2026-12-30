@@ -80,6 +80,7 @@ A few known limitations, stated plainly:
 - **Automatic evcc mode/SoC control** — optionally steers evcc's charge mode from your own usage profile, including a real-time PV-surplus override, an economic cap on grid top-ups, and home-battery priority.
 - **Trip import** — bulk-import historical trips from another trip-log app/export.
 - **Sidebar panel** — the sidebar entry "EV Assistant" shows the [Glow card](docs/glow-card/CHANGELOG.md) by [deepblue120](https://github.com/deepblue120), maintained in this repository; no Lovelace setup needed. The interface is available in English and German and the font is bundled with the card (no request to Google Fonts). Since 0.99.76 it is the only panel: the former classic panel and its "visible tabs" / "panel layout" settings were removed.
+- **Who sees what** — the panel can be used by every Home Assistant user, so every logged-in user sees the trip log (with start/destination places) and the charge history in it. Backup, restore, reset, the event log and the Glow-card switch are for administrators. Exports are never written to `/config/www` (Home Assistant serves that folder without login); they are downloaded through the logged-in panel.
 - **Multi-vehicle support** — one integration entry per vehicle, with a vehicle switcher in the panel.
 - **Diagnostics & repair issues** — a downloadable redacted state snapshot, plus Repair issues when a source entity goes stale.
 - **Leasing mileage budget, charging cards, and vehicle maintenance tracking** — all fully optional, panel-managed.
