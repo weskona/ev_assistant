@@ -6,7 +6,7 @@
  */
 
 window.customCards = window.customCards || [];
-const VERSION = "4.1.0";
+const VERSION = "4.1.1";
 // merkt sich den letzten Wechsel der Adresse (auch wenn die Karte dabei aus- und neu eingehängt wird, z. B. durch Detailfenster)
 const NAV = (window.__glowCarNav = window.__glowCarNav || (() => {
   const n = { cur: location.pathname, t: 0 };
