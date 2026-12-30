@@ -210,6 +210,7 @@ from .const import (
 )
 from .data_transfer import DataTransfer
 from .engine import (
+    HOME_RECONCILE_MIN_KWH,
     PLUG_MAX_DEPARTURES_PER_DAY,
     ChargeDetector,
     ChargeSample,
@@ -284,6 +285,7 @@ from .engine import (
     parse_hhmm_minutes,
     period_key_for_date,
     period_start_date,
+    plan_home_period_catchup,
     plan_home_sessions_reconciliation,
     plug_departure_profile,
     pop_pending,
@@ -1862,26 +1864,68 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         self.data["home_cost_accumulated"] = cost_acc
         self._evcc_open_sums = open_session_sums(sessions, wm)
 
+    def _home_period_catchup_plan(self, sessions: list, veh: Optional[str]) -> list:
+        """Vorschau/Grundlage der periodengerechten Korrektur (siehe
+        engine.plan_home_period_catchup()): je laufender Periode, was ihr Wert
+        mindestens zu niedrig ist. Periodenwert = aktueller Gesamtstand minus
+        Baseline; Perioden mit veraltetem Schluessel (Rollover steht aus) oder
+        ohne Eintrag bleiben aussen vor."""
+        if not veh or self._home_kwh_since_setup() is None:
+            # Gesamtstand noch nicht bekannt (erster Sessions-Abruf steht aus):
+            # keine Periodenwerte raten.
+            return []
+        now = dt_util.now()
+        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        starts = {
+            "day": midnight,
+            "week": midnight - timedelta(days=midnight.weekday()),
+            "month": midnight.replace(day=1),
+            "year": midnight.replace(month=1, day=1),
+        }
+        keys = self._period_keys()
+        kwh_now = self._ev_kwh_nonexternal_total_since_setup()
+        cost_now = self._ev_cost_nonexternal_total_since_setup()
+        kwh_periods = self.data.get("kwh_periods") or {}
+        cost_periods = self.data.get("cost_periods") or {}
+        values = {}
+        for name in starts:
+            k, c = kwh_periods.get(name), cost_periods.get(name)
+            if isinstance(k, dict) and isinstance(c, dict) and k.get("key") == keys[name] and c.get("key") == keys[name]:
+                values[name] = {"kwh": kwh_now - float(k.get("kwh", 0.0)), "kosten": cost_now - float(c.get("cost", 0.0))}
+        return plan_home_period_catchup(
+            sessions, veh, {name: dt.timestamp() for name, dt in starts.items()}, values
+        )
+
     async def async_reconcile_home_sessions(self, apply: bool = False) -> dict:
-        """Abgleich der Heimladen-Laufsumme mit evccs Ladelogbuch (Issue #126,
+        """Abgleich der Heimladen-Summen mit evccs Ladelogbuch (Issue #126,
         Dienst reconcile_home_sessions). Standard: nur VORSCHAU, es wird nichts
         geaendert. Holt evccs Sessions frisch, bucht zuerst ueber das Session-
         Verzeichnis alles nach, was darueber sauber nachzubuchen ist, und
         vergleicht dann je Fahrzeug die Log-Summe mit der Laufsumme (siehe
         engine.plan_home_sessions_reconciliation(): nur Mindest-Korrektur, die
-        Laufsumme wird nie gesenkt).
+        Laufsumme wird nie gesenkt) UND je laufender Periode (Tag/Woche/Monat/
+        Jahr) den Periodenwert mit den Sessions, die in der Periode begonnen
+        haben (engine.plan_home_period_catchup(), ebenfalls nur eine Untergrenze).
 
-        `apply=True` bucht die Differenz fuer das Fahrzeug DIESES Eintrags auf die
-        Laufsumme (kWh und Kosten) und schiebt die Perioden-Baselines (Tag/Woche/
-        Monat/Jahr) um dieselbe Differenz mit, damit die Korrektur nicht als
-        Ladung von heute erscheint; "seit Einrichtung" steigt. Die Summen vor dem
-        Abgleich bleiben in "home_totals_vor_abgleich" gesichert. Ohne evcc, ohne
+        `apply=True` fuer das Fahrzeug DIESES Eintrags: (1) die Differenz kommt
+        auf die Laufsumme (kWh und Kosten), "seit Einrichtung" steigt; (2) die
+        Perioden-Baselines werden zunaechst um dieselbe Differenz geschoben (die
+        Korrektur ist nicht Ladung von heute) und dann um die je Periode
+        belegbare Menge wieder zurueckgenommen, sodass Monat/Jahr usw. die
+        Sessions enthalten, die in ihnen begonnen haben. Der Periodenteil laeuft
+        auch ohne Differenz der Laufsumme -- so laesst sich ein frueherer Abgleich
+        (Beta 2, der die Korrektur aus allen Perioden herausgerechnet hat)
+        nachziehen, ohne die Gesamtsummen erneut zu erhoehen. Der Stand vor dem
+        Abgleich bleibt in "home_totals_vor_abgleich" gesichert. Ohne evcc, ohne
         erfolgreichen Sessions-Abruf oder ohne Session mit Fahrzeug passiert nichts."""
         if self._evcc_client is None:
-            return {"applied": False, "grund": "evcc ist nicht konfiguriert", "fahrzeuge": []}
+            return {"applied": False, "grund": "evcc ist nicht konfiguriert", "fahrzeuge": [], "perioden": []}
         sessions = await self._evcc_client.async_get_sessions()
         if self._evcc_client.last_sessions_ok is False or not sessions:
-            return {"applied": False, "grund": "evccs Ladelogbuch konnte nicht gelesen werden", "fahrzeuge": []}
+            return {
+                "applied": False, "grund": "evccs Ladelogbuch konnte nicht gelesen werden",
+                "fahrzeuge": [], "perioden": [],
+            }
         # Neu zugeordnete/geaenderte Sessions laufen zuerst durch das Verzeichnis.
         self._accumulate_home_sessions(sessions)
         veh = self._evcc_vehicle_key()
@@ -1891,37 +1935,53 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         for row in plan:
             row["dieser_eintrag"] = row["fahrzeug"] == veh
         mine = next((row for row in plan if row["dieser_eintrag"]), None)
-        result: dict = {"applied": False, "fahrzeuge": plan, "fahrzeug": veh}
-        if not apply or mine is None or not mine["korrigierbar"]:
-            if apply and (mine is None or not mine["korrigierbar"]):
+        catchup = self._home_period_catchup_plan(sessions, veh) if mine is not None else []
+        catchup_fix = [
+            row for row in catchup if row["differenz_kwh"] > HOME_RECONCILE_MIN_KWH or row["differenz_kosten"] >= 0.01
+        ]
+        result: dict = {"applied": False, "fahrzeuge": plan, "fahrzeug": veh, "perioden": catchup}
+        totals_fix = mine is not None and mine["korrigierbar"]
+        if not apply or not (totals_fix or catchup_fix):
+            if apply:
                 result["grund"] = "nichts zu korrigieren"
             return result
-        d_kwh, d_cost = mine["differenz_kwh"], mine["differenz_kosten"]
+        d_kwh = mine["differenz_kwh"] if totals_fix else 0.0
+        d_cost = mine["differenz_kosten"] if totals_fix else 0.0
         self.data["home_totals_vor_abgleich"] = {
             "ts": dt_util.utcnow().timestamp(), "fahrzeug": veh,
             "kwh": mine["gebucht_kwh"], "kosten": mine["gebucht_kosten"],
+            "delta_kwh": d_kwh, "delta_kosten": d_cost,
+            "perioden": {r["periode"]: [r["differenz_kwh"], r["differenz_kosten"]] for r in catchup_fix},
         }
-        self.data["home_kwh_accumulated"] = {
-            **(self.data.get("home_kwh_accumulated") or {}),
-            veh: round(float((self.data.get("home_kwh_accumulated") or {}).get(veh, 0.0)) + d_kwh, 4),
-        }
-        self.data["home_cost_accumulated"] = {
-            **(self.data.get("home_cost_accumulated") or {}),
-            veh: round(float((self.data.get("home_cost_accumulated") or {}).get(veh, 0.0)) + d_cost, 4),
-        }
-        for periods_key, field, delta in (("kwh_periods", "kwh", d_kwh), ("cost_periods", "cost", d_cost)):
-            periods = self.data.get(periods_key) or {}
-            self.data[periods_key] = {
-                name: ({**entry, field: round(float(entry.get(field, 0.0)) + delta, 4)} if isinstance(entry, dict) else entry)
-                for name, entry in periods.items()
+        if totals_fix:
+            self.data["home_kwh_accumulated"] = {
+                **(self.data.get("home_kwh_accumulated") or {}),
+                veh: round(float((self.data.get("home_kwh_accumulated") or {}).get(veh, 0.0)) + d_kwh, 4),
             }
+            self.data["home_cost_accumulated"] = {
+                **(self.data.get("home_cost_accumulated") or {}),
+                veh: round(float((self.data.get("home_cost_accumulated") or {}).get(veh, 0.0)) + d_cost, 4),
+            }
+        by_period = {r["periode"]: r for r in catchup_fix}
+        for periods_key, field, delta, diff_key in (
+            ("kwh_periods", "kwh", d_kwh, "differenz_kwh"),
+            ("cost_periods", "cost", d_cost, "differenz_kosten"),
+        ):
+            periods = self.data.get(periods_key) or {}
+            fixed = {}
+            for name, entry in periods.items():
+                if isinstance(entry, dict):
+                    shift = delta - (by_period[name][diff_key] if name in by_period else 0.0)
+                    entry = {**entry, field: round(max(0.0, float(entry.get(field, 0.0)) + shift), 4)}
+                fixed[name] = entry
+            self.data[periods_key] = fixed
         self._update_kwh_periods()
         self._update_cost_periods()
+        teile = ", ".join(f"{r['periode']} +{r['differenz_kwh']} kWh" for r in catchup_fix) or "keine"
         self._log_event(
             "home_sessions_abgeglichen",
-            f"Heimladen: Laufsumme mit evccs Ladelogbuch abgeglichen, +{d_kwh} kWh, +{d_cost} Kosten "
-            f"({mine['gebucht_kwh']} -> {round(mine['gebucht_kwh'] + d_kwh, 2)} kWh); "
-            "alter Stand in home_totals_vor_abgleich gesichert",
+            f"Heimladen: mit evccs Ladelogbuch abgeglichen, Laufsumme +{d_kwh} kWh, +{d_cost} Kosten; "
+            f"Perioden: {teile}; alter Stand in home_totals_vor_abgleich gesichert",
         )
         result["applied"] = True
         self.async_set_updated_data(self.data)
