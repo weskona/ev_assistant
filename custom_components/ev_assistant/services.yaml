@@ -480,7 +480,7 @@ export_event_log:
     erkannte/bestätigte/verworfene Fremdladungen und Fahrten, Repair-Issues)
     als Text in der Dienst-Antwort (`filename`, `content`) -- gedacht zum
     Anhängen an einen Bug-Report. Keine Datei in /config/www (dort ohne
-    Anmeldung abrufbar).
+    Anmeldung abrufbar). Nur für Administratoren.
   fields:
     config_entry_id:
       name: Fahrzeug
