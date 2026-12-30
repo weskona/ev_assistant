@@ -42,3 +42,31 @@ def test_mehrere_fahrzeuge_sortiert_und_unbekannte_laufsumme_ist_null():
 def test_leere_eingabe():
     assert plan_home_sessions_reconciliation([], {}, {}) == []
     assert plan_home_sessions_reconciliation(None, None, None) == []
+
+
+# --- periodengerechter Teil (plan_home_period_catchup) ---
+from engine import plan_home_period_catchup  # noqa: E402
+
+_START = {"month": 1767225600.0, "year": 1767225600.0 - 86400 * 30}  # 2026-01-01 bzw. 30 Tage frueher
+
+
+def test_periode_zu_niedrig_zeigt_mindestdifferenz():
+    sessions = [s(1, 20), s(2, 10)]  # beide am 1./2. Januar 2026
+    rows = plan_home_period_catchup(sessions, "Test EV", _START, {
+        "month": {"kwh": 10.0, "kosten": 2.5}, "year": {"kwh": 30.0, "kosten": 7.5},
+    })
+    month, year = rows
+    assert month["differenz_kwh"] == 20.0 and month["differenz_kosten"] == 5.0 and month["sessions"] == 2
+    assert year["differenz_kwh"] == 0.0 and year["differenz_kosten"] == 0.0
+
+
+def test_periode_nur_sessions_ab_periodenbeginn_und_nur_dieses_fahrzeug():
+    sessions = [s(1, 20), s(2, 10, "Anderes"), s(3, 5)]
+    start = {"month": 1767225600.0 + 2 * 86400}
+    rows = plan_home_period_catchup(sessions, "Test EV", start, {"month": {"kwh": 0.0, "kosten": 0.0}})
+    assert rows[0]["sessions"] == 1 and rows[0]["differenz_kwh"] == 5.0
+
+
+def test_periode_ohne_wert_und_laufende_session_werden_ausgelassen():
+    rows = plan_home_period_catchup([s(1, 20, finished=False)], "Test EV", _START, {"month": {"kwh": 0.0, "kosten": 0.0}})
+    assert [r["periode"] for r in rows] == ["month"] and rows[0]["sessions"] == 0 and rows[0]["differenz_kwh"] == 0.0

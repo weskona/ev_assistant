@@ -3944,6 +3944,51 @@ def home_sessions_as_evcc_sessions(records: list) -> list:
     return result
 
 
+def plan_home_period_catchup(sessions: list, vehicle: str, period_starts: dict, period_values: dict) -> list:
+    """Periodengerechter Teil des Abgleichs (Issue #126): je laufender Periode
+    (Tag/Woche/Monat/Jahr) die Mindest-Menge, die ihr Wert noch zu niedrig ist.
+
+    Eine beendete evcc-Session, die in der Periode BEGONNEN hat (`created` ab
+    Periodenbeginn), wird nach ihrem Ende gebucht und muss damit im Periodenwert
+    stecken -- der Periodenwert kann also nie unter der Summe dieser Sessions
+    liegen. Liegt er darunter, fehlt mindestens der Unterschied (z. B. weil die
+    Session erst nachtraeglich zugeordnet wurde oder weil ein frueherer Abgleich
+    die Korrektur aus allen Perioden herausgerechnet hat). Nur eine
+    UNTERGRENZE: was nicht eindeutig einer Periode zuzuordnen ist, bleibt
+    unberuehrt.
+
+    `period_starts`: Periodenname -> Beginn als Unix-Zeit. `period_values`:
+    Periodenname -> {"kwh": aktueller Periodenwert, "kosten": ...}; eine Periode
+    ohne Wert (kein/veralteter Eintrag) wird ausgelassen. Rueckgabe je Periode
+    {"periode", "sessions", "log_kwh", "log_kosten", "wert_kwh", "wert_kosten",
+    "differenz_kwh", "differenz_kosten"} (Differenzen >= 0), in Reihenfolge von
+    `period_starts`."""
+    result = []
+    for name, start in period_starts.items():
+        value = period_values.get(name)
+        if value is None:
+            continue
+        count, kwh, cost = 0, 0.0, 0.0
+        for session in sessions or []:
+            if not isinstance(session, dict) or session.get("vehicle") != vehicle:
+                continue
+            created = parse_evcc_timestamp(session.get("created"))
+            finished = parse_evcc_timestamp(session.get("finished"))
+            if created is None or finished is None or finished <= 0 or created < start:
+                continue
+            count += 1
+            kwh += _session_number(session, "chargedEnergy")
+            cost += _session_number(session, "price")
+        result.append({
+            "periode": name, "sessions": count,
+            "log_kwh": round(kwh, 2), "log_kosten": round(cost, 2),
+            "wert_kwh": round(value["kwh"], 2), "wert_kosten": round(value["kosten"], 2),
+            "differenz_kwh": round(max(0.0, kwh - value["kwh"]), 2),
+            "differenz_kosten": round(max(0.0, cost - value["kosten"]), 2),
+        })
+    return result
+
+
 HOME_RECONCILE_MIN_KWH = 0.05
 
 

@@ -1799,18 +1799,23 @@ clear_vehicle_image:
 reconcile_home_sessions:
   name: Heimladen mit evcc abgleichen
   description: >
-    Vergleicht die Heimladen-Laufsumme (kWh und Kosten) mit evccs Ladelogbuch
-    und zeigt, wie viel dort fehlt, etwa weil eine Session erst nachträglich dem
+    Vergleicht die Heimladen-Summen (kWh und Kosten) mit evccs Ladelogbuch und
+    zeigt, wie viel dort fehlt, etwa weil eine Session erst nachträglich dem
     Fahrzeug zugeordnet wurde oder nach dem Buchen noch gewachsen ist (vor
     Version 1.1.3 wurden solche Sessions nicht nachgebucht). Standardmäßig nur
     eine Vorschau (Antwort des Dienstes, in den Entwicklerwerkzeugen unter
-    Aktionen sichtbar), es wird nichts verändert. Mit "Anwenden" wird die
-    fehlende Energie und ihre Kosten auf die Laufsumme gebucht; die
-    Perioden-Werte (Tag, Woche, Monat, Jahr) werden mitgeschoben, damit die
-    Korrektur nicht als Ladung von heute erscheint. Die Laufsumme wird nie
-    gesenkt. Es ist eine Mindest-Korrektur: Sessions, die nicht mehr in evccs
-    Log stehen, sind nicht erkennbar. Der Stand davor bleibt in
-    home_totals_vor_abgleich gesichert, das Ereignisprotokoll nennt den Abgleich.
+    Aktionen sichtbar), es wird nichts verändert. Die Vorschau zeigt die
+    Differenz der Laufsumme und je laufender Periode (Tag, Woche, Monat, Jahr),
+    was deren Wert mindestens zu niedrig ist, gemessen an den Sessions, die in
+    der Periode begonnen haben. Mit "Anwenden" wird die fehlende Energie samt
+    Kosten auf die Laufsumme gebucht, und die Periodenwerte steigen um genau
+    die belegbare Menge, nicht pauschal um die ganze Korrektur. Der
+    Periodenteil läuft auch dann, wenn die Laufsumme schon stimmt: so lässt sich
+    ein früherer Abgleich der Beta 1.1.3-beta.2 nachziehen, ohne die Gesamtsummen
+    erneut zu erhöhen. Die Werte werden nie gesenkt. Es ist eine
+    Mindest-Korrektur: Sessions, die nicht mehr in evccs Log stehen, sind nicht
+    erkennbar. Der Stand davor bleibt in home_totals_vor_abgleich gesichert, das
+    Ereignisprotokoll nennt den Abgleich.
   fields:
     config_entry_id:
       name: Fahrzeug

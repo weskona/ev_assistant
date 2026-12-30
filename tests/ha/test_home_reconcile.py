@@ -115,3 +115,67 @@ async def test_ohne_evcc_liefert_das_panel_die_heim_sessions(hass):
     c.data["home_sessions"] = [{"ts": 1798320900.0, "kwh": 35.24, "solar_pct": 0.0, "kosten": 8.95}]
     sessions = await c.async_get_evcc_sessions()
     assert len(sessions) == 1 and sessions[0]["chargedEnergy"] == 35.24 and sessions[0]["price"] == 8.95
+
+
+def _s_now(minutes_after_month_start, energy):
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    now = dt_util.now()
+    start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0) + timedelta(minutes=minutes_after_month_start)
+    return {
+        "id": minutes_after_month_start, "created": start.isoformat(),
+        "finished": (start + timedelta(minutes=30)).isoformat(),
+        "vehicle": "Test EV", "chargedEnergy": energy, "price": energy * 0.25,
+    }
+
+
+async def _setup_perioden(hass, sessions, kwh_acc, cost_acc, month_base_kwh, month_base_cost, seeded_ledger=True):
+    from engine import accumulate_sessions_ledger
+
+    c = await _setup(hass, sessions)
+    c._evcc_sessions_loaded = True
+    c._evcc_state = {}
+    if seeded_ledger:
+        r = accumulate_sessions_ledger(sessions, {}, {}, {}, {}, seed=True)
+        c.data["home_session_ledger"], c.data["home_session_watermark"] = r["ledger"], r["watermarks"]
+        c.data["home_session_ledger_seeded"] = True
+    c.data["home_kwh_accumulated"] = {"Test EV": kwh_acc}
+    c.data["home_cost_accumulated"] = {"Test EV": cost_acc}
+    c.data["savings_home_kwh_start"] = 0.0
+    c.data["savings_home_cost_start"] = 0.0
+    keys = c._period_keys()
+    c.data["kwh_periods"] = {n: {"key": keys[n], "kwh": month_base_kwh} for n in ("month", "year")}
+    c.data["cost_periods"] = {n: {"key": keys[n], "cost": month_base_cost} for n in ("month", "year")}
+    return c
+
+
+async def test_abgleich_bucht_perioden_mit_sessions_des_zeitraums(hass):
+    """Issue #126 (mtchecker): alle Sessions im aktuellen Monat -> Monat/Jahr steigen mit."""
+    sessions = [_s_now(5, 20), _s_now(600, 10)]
+    c = await _setup_perioden(hass, sessions, kwh_acc=10.0, cost_acc=2.5, month_base_kwh=0.0, month_base_cost=0.0)
+    preview = await c.async_reconcile_home_sessions(apply=False)
+    month = next(r for r in preview["perioden"] if r["periode"] == "month")
+    assert month["differenz_kwh"] == 20.0 and month["wert_kwh"] == 10.0
+    assert (await c.async_reconcile_home_sessions(apply=True))["applied"] is True
+    assert c.data["home_kwh_accumulated"]["Test EV"] == 30.0
+    for name in ("month", "year"):
+        assert c._ev_kwh_nonexternal_total_since_setup() - c.data["kwh_periods"][name]["kwh"] == 30.0
+        assert round(c._ev_cost_nonexternal_total_since_setup() - c.data["cost_periods"][name]["cost"], 2) == 7.5
+    assert c.data["home_totals_vor_abgleich"]["delta_kwh"] == 20.0
+
+
+async def test_nachziehen_nach_frueherem_abgleich_ohne_summe_zu_erhoehen(hass):
+    """Beta-2-Abgleich hat die Korrektur aus allen Perioden herausgerechnet: Gesamtsumme
+    stimmt (30), Monat zeigt nur 10. Erneuter Lauf zieht die Periode nach, Summe bleibt."""
+    sessions = [_s_now(5, 20), _s_now(600, 10)]
+    c = await _setup_perioden(hass, sessions, kwh_acc=30.0, cost_acc=7.5, month_base_kwh=20.0, month_base_cost=5.0)
+    result = await c.async_reconcile_home_sessions(apply=True)
+    assert result["applied"] is True
+    assert c.data["home_kwh_accumulated"]["Test EV"] == 30.0
+    assert c._ev_kwh_nonexternal_total_since_setup() - c.data["kwh_periods"]["month"]["kwh"] == 30.0
+    # Wiederholung ist ein No-op.
+    again = await c.async_reconcile_home_sessions(apply=True)
+    assert again["applied"] is False and again["grund"] == "nichts zu korrigieren"
+    assert c._ev_kwh_nonexternal_total_since_setup() - c.data["kwh_periods"]["month"]["kwh"] == 30.0

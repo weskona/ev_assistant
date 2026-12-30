@@ -2,6 +2,12 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.1.3-beta.4] - 2026-12-30
+
+### Fixed
+
+- **Reconciliation `reconcile_home_sessions` now also corrects the period values (day, week, month, year)** (issue #126, reported by @mtchecker). Beta 2 added the whole correction to every period baseline, so it vanished from all periods: the running total was right, but month and year still showed the old values. Now each current period is raised by the amount that can be proven from evcc's log: a finished session that began in the period must be part of that period's value, so the value can never be lower than the sum of those sessions (energy and cost). The preview lists this per period (`perioden`: log sum, current value, difference). The period part also runs when the running total is already correct, which repairs installations that already ran the Beta 2 reconciliation: run the service again (first as a preview, then with `apply: true`); the total is not raised a second time. Values are never lowered. It is a lower bound: if a correction cannot be assigned to a period unambiguously, it stays untouched. The backup `home_totals_vor_abgleich` now also records the applied differences.
+
 ## [1.1.3-beta.3] - 2026-12-29
 
 ### Fixed
