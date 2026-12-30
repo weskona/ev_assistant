@@ -2,75 +2,29 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
-## [1.1.3-beta.11] - 2026-12-30
+## [1.1.3] - 2026-12-30
+
+Summary of the betas 1.1.3-beta.1 to beta.11.
 
 ### Security
 
 - **Exports are no longer public.** *Create backup*, *Export trip log* and *Export event log* used to write their files to `/config/www/`, and Home Assistant serves everything there under `/local/` **without any login**. Anyone who knew or guessed the file name (it contains the entry ID) could read the trip log with start and destination places, the charge history with prices and providers, and the event log. The three services now return the text as a service response (`filename`, `content`), and the panel saves it through your logged-in connection; nothing is written to `www/` any more. The safety copy that *Restore backup* makes first now goes to `/config/.storage/`. **On update, old export files of this integration (`ev_assistant_backup_*`, `ev_assistant_fahrtenbuch_*`, `ev_assistant_event_log_*`) are moved from `www/` to `/config/ev_assistant_exports/`** (moved, not deleted, so an existing backup is kept; a warning in the log lists the files). Automations that used the old `/local/...` links need to use the service response instead.
 - **Places no longer in sensor attributes.** The attributes of *Last charge cost* and *Last trip km* no longer carry the provider (charging location) and start/destination places; every Home Assistant user can read attributes and the recorder stores them. The data is unchanged in the trip log and charge history; the panel reads it through its own connection. Open trips still list their suggested places (the panel needs them to pre-fill the confirmation form).
-- **Event log only for administrators.** The WebSocket command `ev_assistant/event_log` and the service `export_event_log` are for administrators only (the log mentions technical details such as the evcc host); the panel hides the event log block for other users.
-- **Who sees what (documented):** every logged-in Home Assistant user who opens the panel sees the trip log (with places) and the charge history, because the panel needs them to be operated by everybody; backup, restore, reset and the event log are for administrators.
-- **Backup, restore and reset only for administrators.** The services `export_backup`, `restore_backup` and `reset_lifetime_kpis` refuse calls from non-administrator users; automations, scripts and YAML calls without a user still work. In the panel those blocks (backup, restore, reset) are hidden for non-administrators; everything else in the panel works for every user as before.
-## [1.1.3-beta.10] - 2026-12-30
-
-### Changed
-
-- **No more HA Core warning "custom integration 'ev_assistant' has an update listener and should use it for scheduling a reload"** (it stops working in Home Assistant 2026.12). The update listener that only reloaded the entry is gone; the reload is now triggered explicitly where the settings change: when you finish the options flow, and when the weekly full charge, the evcc target SoC maximum or the minimum solar share is changed from the panel. Behaviour is the same as before, and the minimum Home Assistant version stays 2024.4. Preparation for the HACS default store.
-
-## [1.1.3-beta.9] - 2026-12-30
+- **Backup, restore, reset and the event log only for administrators.** The services `export_backup`, `restore_backup`, `reset_lifetime_kpis` and `export_event_log` and the WebSocket command `ev_assistant/event_log` refuse non-administrator users; automations, scripts and YAML calls without a user still work. In the panel the blocks for backup, restore, reset and the event log are hidden for non-administrators; everything else works for every user as before.
+- **Who sees what (documented):** every logged-in Home Assistant user who opens the panel sees the trip log (with places) and the charge history, because the panel has to be operable by everybody. See the README.
 
 ### Added
 
-- **Glow card as a dashboard card, switchable in the panel** (issue #12). In the panel under *Settings → Dashboard card* (administrators only) you can switch the card on: EV Assistant then loads it on every Home Assistant page, so `type: custom:mg-car-dashboard` works on normal dashboards without adding a Lovelace resource (use `ev_assistant_entry` / the card options as described in the wiki). The switch is off by default and applies to the whole instance; switching it off takes effect on the next page load. It is stored in `.storage/ev_assistant.settings`. If you already load the card as a resource from HACS or `/config/www`, leave the switch off (or remove that resource); two copies are harmless, the first one loaded wins. New WebSocket commands `ev_assistant/settings_get` (all users) and `ev_assistant/settings_set` (administrators), listed in `docs/stable-interfaces.md`. Card version 4.1.0.
-
-## [1.1.3-beta.8] - 2026-12-30
-
-### Changed
-
-- **The Glow card now lives in this repository** (issue #12). Until now EV Assistant copied the card from deepblue120's own repository (`glow-dashboard`) and updated it automatically. From now on the card is part of EV Assistant and is maintained here, by deepblue120 (the author of the card, now a contributor of this project) and weskona together; the history up to v4.0.14 stays in `glow-dashboard`. The card looks and works exactly as before (the file is unchanged, still v4.0.14). The automatic copying (`GLOW_VERSION`, the workflows "Sync Glow card" and "Glow sync check") is gone; the workflow "Glow card check" now checks every change of the card (valid JavaScript, all texts translated). The license of the card (MIT, deepblue120) and of the bundled font (SIL OFL) are part of the integration (`frontend/LICENSE-glow-card.txt`, `frontend/OFL-Outfit.txt`); changes of the card are listed in `docs/glow-card/CHANGELOG.md`; the README names deepblue120 under credits. If you load the card separately as a Lovelace resource from `glow-dashboard`, you can keep doing so; the switch to load the bundled card on dashboard pages comes with 1.1.3-beta.9.
-
-## [1.1.3-beta.7] - 2026-12-30
+- **The Glow card now lives in this repository and can be switched on as a dashboard card** (issue #12). The card (the interface of the panel) was written by deepblue120, who is now a contributor of this project and maintains it here together with weskona; the history up to v4.0.14 stays in `glow-dashboard`. The automatic copying from that repository is gone, the workflow "Glow card check" checks every change (valid JavaScript, all texts translated), and the licenses (MIT for the card, SIL OFL for the bundled font Outfit) are part of the integration. In the panel under *Settings → Dashboard card* (administrators only) the card can be loaded on every Home Assistant page, so `type: custom:mg-car-dashboard` works on normal dashboards without a Lovelace resource. Off by default, applies to the whole instance, switching off takes effect on the next page load. New WebSocket commands `ev_assistant/settings_get` (all users) and `ev_assistant/settings_set` (administrators). Card version 4.1.2.
+- **Service `reconcile_home_sessions`: compare the home charging totals with evcc's session log** (issue #126). Per vehicle it shows how much energy and cost evcc's log contains that the running totals lack. By default a **preview only**; with `apply: true` the difference is added to the totals and the period values (day, week, month, year) are raised by the amount that can be proven from the log (never lowered; the previous totals stay in `home_totals_vor_abgleich`). Run it again on installations that ran the earlier beta.
+- **Home charging without evcc now shows in "Laden & Kosten"** (issue #127): the panel receives EV Assistant's own home sessions, including start time, duration and SoC at start and end for sessions that begin after the update.
 
 ### Fixed
 
-- **A single early outlier no longer sets the departure deadline of a weekday** (issue #138, reported by @deepblue120). The earliest valid departure of a weekday (`frueh_roh`) deliberately includes outliers, so that a systematically early day is not hidden behind a "typical" time. With 11 measurements, one real trip at 00:06 among otherwise late-morning departures set the deadline for soft recharging to 00:06. From 10 valid measurements on, the earliest 10 % of the measurements (one of 10 to 19) are now left out of `frueh_roh` if they are early outliers. Two or more early days, or fewer than 10 measurements, behave as before. The typical time, status and confidence are unchanged.
-
-## [1.1.3-beta.6] - 2026-12-30
-
-### Added
-
-- **Home charging without evcc now shows start time, duration and SoC in "Laden & Kosten"** (issue #127, follow-up by @markusdlugi). Sessions of the generic method were listed with their end time only. EV Assistant now also stores the start time and the SoC at the start and at the end of the session (new optional fields `start_ts`, `soc_start`, `soc_end` in `home_sessions`), and the panel receives them as start (so the duration follows), `socStart` and `socEnd`. Only sessions that begin after the update get these fields; earlier sessions cannot be reconstructed and keep showing the end time. A session that was running during a restart has no start (the start is unknown) and no SoC. The SoC is omitted if it is not plausible (end below start), and it is only as exact as the vehicle's SoC sensor at that moment.
-
-## [1.1.3-beta.5] - 2026-12-30
-
-### Fixed
-
-- **Trip start SoC is taken before the trip, not after its first kilometres** (issue #135, reported by @markusdlugi). Vehicles whose SoC arrives bundled (whole percent, about every 15 minutes, SoC a few milliseconds before the odometer) were logged with the SoC of the moment the trip was detected, which already contained the first stretch of the trip: a short trip started and ended at the same value and showed 0 kWh, and longer trips lost their first part. Consumption per temperature and the average consumption were too low as a result. A trip now starts with the SoC at the end of the previous trip (after any correction), or after the last charge in between. A drop while parked counts towards the new trip (preconditioning, first stretch of the drive) if it is younger than 2 hours; an older drop is standby loss and moves the reference down. EV Assistant now keeps the last SoC values for this (new stored key `soc_history`).
-- **The late end-of-trip SoC correction now only applies within 45 minutes** (was 24 hours). A small drop (up to 1.5 percentage points) that arrives hours after a trip is usually the start of the next trip, not a delayed end value of the previous one, and used to be booked to the wrong trip. Trips that were already recorded wrongly are not repaired automatically.
-
-## [1.1.3-beta.4] - 2026-12-30
-
-### Fixed
-
-- **Reconciliation `reconcile_home_sessions` now also corrects the period values (day, week, month, year)** (issue #126, reported by @mtchecker). Beta 2 added the whole correction to every period baseline, so it vanished from all periods: the running total was right, but month and year still showed the old values. Now each current period is raised by the amount that can be proven from evcc's log: a finished session that began in the period must be part of that period's value, so the value can never be lower than the sum of those sessions (energy and cost). The preview lists this per period (`perioden`: log sum, current value, difference). The period part also runs when the running total is already correct, which repairs installations that already ran the Beta 2 reconciliation: run the service again (first as a preview, then with `apply: true`); the total is not raised a second time. Values are never lowered. It is a lower bound: if a correction cannot be assigned to a period unambiguously, it stays untouched. The backup `home_totals_vor_abgleich` now also records the applied differences.
-
-## [1.1.3-beta.3] - 2026-12-29
-
-### Fixed
-
-- **"Laden & Kosten" now shows home charging without evcc** (issue #127, reported by @markusdlugi). With the home charging method "generic" (wallbox sensors, no evcc) the home sessions were recorded and counted correctly in the "Heimladen" sensors, but the panel built its list only from evcc's session log, which is empty without evcc. The bars "Heim PV" / "Heim Netz" stayed at 0 and the period figures (energy, cost, average price, €/100 km) counted public charges only. Without evcc, the panel now receives EV Assistant's own home sessions in the same form as evcc sessions (time, energy, cost, solar share). Sessions of the generic method carry no duration, so the panel shows none. No change for installations with evcc.
-
-## [1.1.3-beta.2] - 2026-12-29
-
-### Added
-
-- **Service `reconcile_home_sessions`: compare the home charging totals with evcc's session log** (issue #126, second step). Shows per vehicle how much energy and cost evcc's log contains that the running totals lack, for example sessions that were assigned later or grew after booking before version 1.1.3. By default it is a **preview only** (the response of the action, visible in Developer tools → Actions, "Perform action" with response); nothing changes. With `apply: true` the difference is added to the totals (kWh and cost); the period values (day, week, month, year) are shifted by the same amount so the correction does not show up as charging today, and "since setup" rises. The totals are never lowered. It is a minimum correction: sessions that have left evcc's rolling log cannot be detected. The previous totals stay in `home_totals_vor_abgleich`, and the event log shows `home_sessions_abgeglichen`.
-
-## [1.1.3-beta.1] - 2026-12-29
-
-### Fixed
-
-- **Home charging totals now book evcc sessions that were assigned to the vehicle later or whose values changed afterwards** (issue #126, reported by @mtchecker). Until now the running totals (kWh and costs, "since setup" and the periods based on them) used a watermark per vehicle: a finished evcc session was added once if it was newer than everything counted before, and never looked at again. Two cases fell through: (1) a session that was later assigned to the vehicle in evcc (older than the watermark) was never counted; (2) a session that had been counted with a small intermediate value kept that value even though its energy grew later. EV Assistant now keeps a persistent session register (new stored keys `home_session_ledger` and `home_session_ledger_seeded`): per finished evcc session with a vehicle, what has been booked for it, keyed by the evcc ID plus the creation time (the ID restarts after an evcc database reset). New sessions are booked in full even when they are older than the watermark; a known session whose energy, cost or vehicle changed is corrected by the difference; sessions that drop out of evcc's rolling log stay in the totals and are not counted twice. The event log shows `home_sessions_nachgebucht` with the number of sessions and the kWh/costs booked afterwards. Existing installations are migrated once: sessions up to the watermark count as already booked at their current values, so past misbookings are not corrected automatically (a preview and reconciliation for existing installations is planned as a separate step). **Beta:** installable through HACS with "Show beta versions".
+- **Home charging totals now book evcc sessions that were assigned to the vehicle later or whose values changed afterwards** (issue #126, reported by @mtchecker). A persistent session register (new stored keys `home_session_ledger`, `home_session_ledger_seeded`) replaces the old watermark: new sessions are booked in full, changed sessions are corrected by the difference, sessions that leave evcc's rolling log stay in the totals. Existing installations are migrated once; past misbookings are not corrected automatically (use the reconciliation service).
+- **Trip start SoC is taken before the trip, not after its first kilometres** (issue #135, reported by @markusdlugi), and the late end-of-trip SoC correction now only applies within 45 minutes (was 24 hours). Trips that were already recorded wrongly are not repaired automatically. New stored key `soc_history`.
+- **A single early outlier no longer sets the departure deadline of a weekday** (issue #138, reported by @deepblue120): from 10 valid measurements on, the earliest 10 % of the measurements (one of 10 to 19) are left out of `frueh_roh` if they are early outliers.
+- **No more HA Core warning "custom integration 'ev_assistant' has an update listener and should use it for scheduling a reload"** (it stops working in Home Assistant 2026.12). The reload is now triggered explicitly where the settings change (end of the options flow; weekly full charge, evcc target SoC maximum and minimum solar share set from the panel). The minimum Home Assistant version stays 2024.4.
 
 ## [1.1.2] - 2026-12-28
 

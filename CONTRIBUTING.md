@@ -31,7 +31,7 @@ Risky changes (for example to stored data) first go to the long-lived branch `be
 
 ## The Glow card
 
-The panel's interface, the Glow card (`custom_components/ev_assistant/frontend/mg-car-dashboard.js`), was written by [deepblue120](https://github.com/deepblue120) and has lived in this repository since 1.1.3-beta.8; there is no synchronisation with another repository any more. Changes to the card are normal pull requests (target `beta`, see above):
+The panel's interface, the Glow card (`custom_components/ev_assistant/frontend/mg-car-dashboard.js`), was written by [deepblue120](https://github.com/deepblue120) and has lived in this repository since 1.1.3; there is no synchronisation with another repository any more. Changes to the card are normal pull requests (target `beta`, see above):
 
 - Add an entry to [docs/glow-card/CHANGELOG.md](docs/glow-card/CHANGELOG.md) and raise `VERSION` at the top of the card.
 - Every text goes through `T("…")` with an English entry in `I18N.en`; check with `node scripts/glow/check-i18n.mjs` (also `node --check` on the card). The workflow "Glow card check" runs both.
