@@ -2,6 +2,12 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.1.3-beta.7] - 2026-12-30
+
+### Fixed
+
+- **A single early outlier no longer sets the departure deadline of a weekday** (issue #138, reported by @deepblue120). The earliest valid departure of a weekday (`frueh_roh`) deliberately includes outliers, so that a systematically early day is not hidden behind a "typical" time. With 11 measurements, one real trip at 00:06 among otherwise late-morning departures set the deadline for soft recharging to 00:06. From 10 valid measurements on, the earliest 10 % of the measurements (one of 10 to 19) are now left out of `frueh_roh` if they are early outliers. Two or more early days, or fewer than 10 measurements, behave as before. The typical time, status and confidence are unchanged.
+
 ## [1.1.3-beta.6] - 2026-12-30
 
 ### Added
