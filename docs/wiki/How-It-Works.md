@@ -33,6 +33,8 @@ Every parameter is in the [External Charge Detection deep dive](External-Charge-
 
 The related sensors are listed under [Trip Log in Sensors & Entities](Sensors-and-Entities#trip-log).
 
+Since 1.1.3 a trip starts with the SoC at the end of the previous trip (after any correction), or after the last charge in between, instead of the SoC at the moment the first odometer change was noticed (vehicles that report the SoC late or in bundles used to start a short trip with a value that already contained its first kilometres, so it showed 0 kWh). A SoC drop while parked counts towards the new trip if it is younger than 2 hours (preconditioning, first stretch); an older drop is treated as standby loss. The late end-of-trip SoC correction (a drop of up to 1.5 percentage points) only applies within 45 minutes after the trip (was 24 hours). Trips that were already recorded wrongly are not repaired automatically.
+
 ## Usage profile
 
 <picture>

@@ -33,6 +33,8 @@ Jeder Parameter steht im [Tiefen Einblick zur Fremdladungserkennung](External-Ch
 
 Die zugehörigen Sensoren stehen unter [Sensoren & Entitäten](Sensors-and-Entities-DE).
 
+Seit 1.1.3 beginnt eine Fahrt mit dem SoC vom Ende der vorigen Fahrt (nach einer eventuellen Korrektur) oder nach der letzten Ladung dazwischen, statt mit dem SoC in dem Moment, in dem die erste Kilometerstand-Änderung bemerkt wurde (Fahrzeuge, die den SoC spät oder gebündelt melden, starteten eine kurze Fahrt sonst mit einem Wert, der ihre ersten Kilometer schon enthielt, sodass sie 0 kWh zeigte). Ein SoC-Abfall im Stand zählt zur neuen Fahrt, wenn er jünger als 2 Stunden ist (Vorklimatisierung, erste Strecke); ein älterer Abfall gilt als Standby-Verlust. Die späte SoC-Korrektur am Fahrtende (ein Abfall bis 1,5 Prozentpunkte) greift nur noch innerhalb von 45 Minuten nach der Fahrt (vorher 24 Stunden). Schon falsch erfasste Fahrten werden nicht automatisch repariert.
+
 ## Nutzungsprofil
 
 <picture>

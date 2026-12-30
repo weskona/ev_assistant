@@ -41,7 +41,7 @@ pytest tests -q
 
 **End-to-End in einer echten HA-Instanz (kein Auto nötig):**
 - Fremdladung: `ev_assistant.simulate_event` mit `config_entry_id`, `soc_start: 32`, `soc_end: 74` aufrufen. Erwartet eine Benachrichtigung und `binary_sensor ... External Charge Detection Open` schaltet ein. Über das Panel bestätigen.
-- Fahrt: `ev_assistant.simulate_trip` mit `config_entry_id`, `km: 12.5` aufrufen. Über das Panel bestätigen, dann `export_fahrtenbuch` aufrufen und die CSV unter `www/` prüfen.
+- Fahrt: `ev_assistant.simulate_trip` mit `config_entry_id`, `km: 12.5` aufrufen. Über das Panel bestätigen, dann `export_fahrtenbuch` aufrufen (Entwicklerwerkzeuge → Aktionen, mit Antwort) und den CSV-Text in der Antwort prüfen.
 
 ## Schritt für Schritt: einen neuen Sensor hinzufügen
 
