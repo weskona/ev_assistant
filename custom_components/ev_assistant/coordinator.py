@@ -5080,17 +5080,17 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         neu importierter Fahrten zurueck."""
         return await self._transfer.import_fahrtenbuch(trips)
 
-    async def async_export_fahrtenbuch(self) -> str:
+    async def async_export_fahrtenbuch(self) -> dict:
         """Exportiert das gesamte Fahrtenbuch als CSV nach www/ (siehe
         DataTransfer.export_fahrtenbuch())."""
         return await self._transfer.export_fahrtenbuch()
 
-    async def async_export_event_log(self) -> str:
+    async def async_export_event_log(self) -> dict:
         """Exportiert das Ereignisprotokoll als Text nach www/ (siehe
         DataTransfer.export_event_log())."""
         return await self._transfer.export_event_log()
 
-    async def async_export_backup(self) -> str:
+    async def async_export_backup(self) -> dict:
         """Exportiert den kompletten persistenten Zustand als JSON nach www/
         (siehe DataTransfer.export_backup())."""
         return await self._transfer.export_backup()

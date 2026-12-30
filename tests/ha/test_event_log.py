@@ -100,16 +100,15 @@ async def test_urlaub_transition_wird_geloggt(hass, coordinators):
     assert any(e["kategorie"] == "urlaub_beendet" for e in coordinator.data["event_log"])
 
 
-async def test_export_event_log_schreibt_lesbare_datei(hass, coordinators, tmp_path):
+async def test_export_event_log_liefert_lesbaren_text_ohne_datei(hass, coordinators, tmp_path):
     coordinator, _ = await _make_coordinator(hass, coordinators, "evlog5")
     hass.config.config_dir = str(tmp_path)
     coordinator._log_event("fremdladung_erkannt", "SoC 32.0->74.0%, ~18.9 kWh, Quelle: soc")
-    path = await coordinator.async_export_event_log()
-    content = (tmp_path / "www" / f"ev_assistant_event_log_{coordinator.entry.entry_id}.txt").read_text(
-        encoding="utf-8"
-    )
+    res = await coordinator.async_export_event_log()
+    content = res["content"]
+    assert not (tmp_path / "www").exists()  # nichts in www/ (dort ohne Anmeldung abrufbar)
     assert "fremdladung_erkannt: SoC 32.0->74.0%, ~18.9 kWh, Quelle: soc" in content
-    assert path.endswith(f"ev_assistant_event_log_{coordinator.entry.entry_id}.txt")
+    assert res["filename"] == f"ev_assistant_event_log_{coordinator.entry.entry_id}.txt"
 
 
 async def test_verworfene_ladung_wird_geloggt_und_gedrosselt(hass, coordinators):

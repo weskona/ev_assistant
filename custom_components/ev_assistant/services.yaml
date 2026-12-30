@@ -460,9 +460,10 @@ discard_pending_trip:
 export_fahrtenbuch:
   name: Fahrtenbuch exportieren
   description: >
-    Schreibt das komplette Fahrtenbuch als CSV-Datei nach
-    /config/www/ev_assistant_fahrtenbuch_[config_entry_id].csv (chronologisch
-    aufsteigend) und meldet den Download-Link per Benachrichtigung.
+    Liefert das komplette Fahrtenbuch als CSV-Text (chronologisch aufsteigend)
+    als Dienst-Antwort (`filename`, `content`). Es wird keine Datei mehr in
+    /config/www angelegt, weil Home Assistant Dateien dort ohne Anmeldung
+    ausliefert. Das Panel bietet den Inhalt als Download an.
   fields:
     config_entry_id:
       name: Fahrzeug
@@ -477,9 +478,9 @@ export_event_log:
   description: >
     Schreibt das Ereignisprotokoll der letzten ca. 14 Tage (Modus-Wechsel,
     erkannte/bestätigte/verworfene Fremdladungen und Fahrten, Repair-Issues)
-    als Text-Datei nach /config/www/ev_assistant_event_log_[config_entry_id].txt
-    und meldet den Download-Link per Benachrichtigung -- gedacht zum Anhängen
-    an einen Bug-Report.
+    als Text in der Dienst-Antwort (`filename`, `content`) -- gedacht zum
+    Anhängen an einen Bug-Report. Keine Datei in /config/www (dort ohne
+    Anmeldung abrufbar).
   fields:
     config_entry_id:
       name: Fahrzeug
@@ -544,9 +545,10 @@ reset_lifetime_kpis:
 export_backup:
   name: Backup erstellen
   description: >
-    Schreibt den kompletten persistenten Zustand (Fahrtenbuch, Ladehistorie,
+    Liefert den kompletten persistenten Zustand (Fahrtenbuch, Ladehistorie,
     Ladekarten, Wartungsplan, alle "seit Einrichtung"-Anker, Ereignisprotokoll)
-    als JSON-Datei nach /config/www/ev_assistant_backup_[config_entry_id].json
+    als JSON-Text in der Dienst-Antwort (`filename`, `content`; keine Datei in
+    /config/www, dort ohne Anmeldung abrufbar). Nur für Administratoren
     -- zum manuellen Sichern, siehe restore_backup zum Wiedereinspielen. Auch
     als Button im Einstellungen-Panel-Tab verfügbar. Enthält zusätzlich einen
     rein informativen Konfigurations-Schnappschuss (evcc-Host, Entity-IDs
@@ -566,10 +568,12 @@ restore_backup:
     Ersetzt den kompletten persistenten Zustand durch einen zuvor per
     export_backup erzeugten JSON-Snapshot -- betrifft NICHT die Konfiguration
     (evcc-Host, Entity-IDs etc.), nur die Daten. Legt vor dem Überschreiben
-    automatisch ein Sicherheits-Backup des aktuellen Stands an (eigener
-    Dateiname, siehe export_backup) und lädt die Integration danach neu.
+    automatisch ein Sicherheits-Backup des aktuellen Stands in /config/.storage
+    an (ev_assistant_backup_pre_restore_[config_entry_id].json, nicht über
+    das Web abrufbar) und lädt die Integration danach neu.
     Nicht rückgängig machbar (außer über dieses Sicherheits-Backup). Auch als
-    Formular im Einstellungen-Panel-Tab verfügbar (mit Datei-Upload).
+    Formular im Einstellungen-Panel-Tab verfügbar (mit Datei-Upload). Nur für
+    Administratoren.
   fields:
     config_entry_id:
       name: Fahrzeug

@@ -125,10 +125,7 @@ async def test_export_fahrtenbuch_fuehrt_archiv_und_aktuelle_liste_zusammen(
     assert len(coordinator.data["fahrten"]) == 1  # tatsaechlich gekuerzt (Testaufbau)
 
     hass.config.config_dir = str(tmp_path)
-    path = await coordinator.async_export_fahrtenbuch()
-
-    with open(path, encoding="utf-8") as f:
-        content = f.read()
+    content = (await coordinator.async_export_fahrtenbuch())["content"]
     # Beide Fahrten (die archivierte UND die aktuelle) muessen im Export sein.
     assert content.count("\n") - 1 == 2  # Kopfzeile + 2 Datenzeilen
 

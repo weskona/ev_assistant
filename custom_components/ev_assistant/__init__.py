@@ -8,10 +8,10 @@ from pathlib import Path
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers import config_validation as cv
 
-from . import glow_card, images
+from . import data_transfer, glow_card, images
 from . import websocket_api as ev_websocket_api
 from .const import (
     CONF_EVCC_VEHICLE_NAME,
@@ -660,6 +660,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # aufraeumen; Unload loescht nie, nur async_remove_entry.
     valid_ids = {e.entry_id for e in hass.config_entries.async_entries(DOMAIN)}
     await hass.async_add_executor_job(images.cleanup_orphans, images.image_dir(hass.config.config_dir), valid_ids)
+    # Exporte frueherer Versionen lagen in www/ (ohne Anmeldung unter /local/ abrufbar): wegraeumen
+    moved = await hass.async_add_executor_job(
+        data_transfer.move_legacy_public_exports,
+        hass.config.path("www"), hass.config.path("ev_assistant_exports"),
+    )
+    if moved:
+        _LOGGER.warning(
+            "EV Assistant: %d alte Exportdatei(en) aus www/ nach %s verschoben (waren ohne Anmeldung abrufbar): %s",
+            len(moved), hass.config.path("ev_assistant_exports"), ", ".join(moved),
+        )
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     _register_services(hass)
     domain_data = hass.data.setdefault(DOMAIN, {})
@@ -746,10 +756,18 @@ def _register_services(hass: HomeAssistant) -> None:
         if coordinator:
             await coordinator.async_discard_trip(call.data.get("start_ts"))
 
-    async def _handle_export_trips(call: ServiceCall) -> None:
+    async def _require_admin(call: ServiceCall) -> None:
+        """Dienste, die den ganzen Zustand lesen/ersetzen/loeschen, nur fuer Administratoren.
+        Aufrufe ohne Benutzer (Automationen, Skripte, YAML) bleiben erlaubt."""
+        if not call.context.user_id:
+            return
+        user = await hass.auth.async_get_user(call.context.user_id)
+        if user is not None and not user.is_admin:
+            raise Unauthorized(context=call.context, permission="admin")
+
+    async def _handle_export_trips(call: ServiceCall) -> dict:
         coordinator = _coordinator_for(hass, call.data["config_entry_id"])
-        if coordinator:
-            await coordinator.async_export_fahrtenbuch()
+        return await coordinator.async_export_fahrtenbuch() if coordinator else {}
 
     async def _handle_reconcile_home_sessions(call: ServiceCall) -> dict:
         coordinator = _coordinator_for(hass, call.data["config_entry_id"])
@@ -763,12 +781,12 @@ def _register_services(hass: HomeAssistant) -> None:
             return await coordinator.async_rebuild_departure_profile(call.data.get("home_ort"))
         return {}
 
-    async def _handle_export_event_log(call: ServiceCall) -> None:
+    async def _handle_export_event_log(call: ServiceCall) -> dict:
         coordinator = _coordinator_for(hass, call.data["config_entry_id"])
-        if coordinator:
-            await coordinator.async_export_event_log()
+        return await coordinator.async_export_event_log() if coordinator else {}
 
     async def _handle_reset_lifetime_kpis(call: ServiceCall) -> None:
+        await _require_admin(call)
         coordinator = _coordinator_for(hass, call.data["config_entry_id"])
         if coordinator:
             await coordinator.async_reset_lifetime_kpis(
@@ -777,12 +795,13 @@ def _register_services(hass: HomeAssistant) -> None:
                 km_driven=call.data.get("km_driven"),
             )
 
-    async def _handle_export_backup(call: ServiceCall) -> None:
+    async def _handle_export_backup(call: ServiceCall) -> dict:
+        await _require_admin(call)
         coordinator = _coordinator_for(hass, call.data["config_entry_id"])
-        if coordinator:
-            await coordinator.async_export_backup()
+        return await coordinator.async_export_backup() if coordinator else {}
 
     async def _handle_restore_backup(call: ServiceCall) -> None:
+        await _require_admin(call)
         coordinator = _coordinator_for(hass, call.data["config_entry_id"])
         if coordinator:
             await coordinator.async_restore_backup(call.data["backup_data"])
@@ -1076,9 +1095,13 @@ def _register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, SERVICE_DELETE, _handle_delete, schema=DELETE_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_LOG_TRIP, _handle_log_trip, schema=LOG_TRIP_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_DISCARD_TRIP, _handle_discard_trip, schema=DISCARD_TRIP_SCHEMA)
-    hass.services.async_register(DOMAIN, SERVICE_EXPORT_TRIPS, _handle_export_trips, schema=EXPORT_TRIPS_SCHEMA)
     hass.services.async_register(
-        DOMAIN, SERVICE_EXPORT_EVENT_LOG, _handle_export_event_log, schema=EXPORT_EVENT_LOG_SCHEMA
+        DOMAIN, SERVICE_EXPORT_TRIPS, _handle_export_trips, schema=EXPORT_TRIPS_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_EXPORT_EVENT_LOG, _handle_export_event_log, schema=EXPORT_EVENT_LOG_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(
         DOMAIN, SERVICE_REBUILD_DEPARTURE_PROFILE, _handle_rebuild_departure_profile,
@@ -1091,7 +1114,10 @@ def _register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(
         DOMAIN, SERVICE_RESET_LIFETIME_KPIS, _handle_reset_lifetime_kpis, schema=RESET_LIFETIME_KPIS_SCHEMA
     )
-    hass.services.async_register(DOMAIN, SERVICE_EXPORT_BACKUP, _handle_export_backup, schema=EXPORT_BACKUP_SCHEMA)
+    hass.services.async_register(
+        DOMAIN, SERVICE_EXPORT_BACKUP, _handle_export_backup, schema=EXPORT_BACKUP_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     hass.services.async_register(
         DOMAIN, SERVICE_RESTORE_BACKUP, _handle_restore_backup, schema=RESTORE_BACKUP_SCHEMA
     )

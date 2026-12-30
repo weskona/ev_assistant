@@ -2,6 +2,14 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.1.3-beta.11] - 2026-12-30
+
+### Security
+
+- **Exports are no longer public.** *Create backup*, *Export trip log* and *Export event log* used to write their files to `/config/www/`, and Home Assistant serves everything there under `/local/` **without any login**. Anyone who knew or guessed the file name (it contains the entry ID) could read the trip log with start and destination places, the charge history with prices and providers, and the event log. The three services now return the text as a service response (`filename`, `content`), and the panel saves it through your logged-in connection; nothing is written to `www/` any more. The safety copy that *Restore backup* makes first now goes to `/config/.storage/`. **On update, old export files of this integration (`ev_assistant_backup_*`, `ev_assistant_fahrtenbuch_*`, `ev_assistant_event_log_*`) are moved from `www/` to `/config/ev_assistant_exports/`** (moved, not deleted, so an existing backup is kept; a warning in the log lists the files). Automations that used the old `/local/...` links need to use the service response instead.
+- **Places no longer in sensor attributes.** The attributes of *Last charge cost* and *Last trip km* no longer carry the provider (charging location) and start/destination places; every Home Assistant user can read attributes and the recorder stores them. The data is unchanged in the trip log and charge history; the panel reads it through its own connection. Open trips still list their suggested places (the panel needs them to pre-fill the confirmation form).
+- **Backup, restore and reset only for administrators.** The services `export_backup`, `restore_backup` and `reset_lifetime_kpis` refuse calls from non-administrator users; automations, scripts and YAML calls without a user still work. In the panel those blocks (backup, restore, reset) are hidden for non-administrators; everything else in the panel works for every user as before.
+
 ## [1.1.3-beta.9] - 2026-12-30
 
 ### Added
