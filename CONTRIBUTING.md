@@ -37,6 +37,14 @@ The panel's interface, the Glow card (`custom_components/ev_assistant/frontend/m
 - Every text goes through `T("…")` with an English entry in `I18N.en`; check with `node scripts/glow/check-i18n.mjs` (also `node --check` on the card). The workflow "Glow card check" runs both.
 - The card talks to the integration through the WebSocket commands and the panel configuration (`api_version`, see `docs/stable-interfaces.md`). Changes there belong in the same pull request as the matching change of the integration, and raise `_PANEL_API_VERSION` and `EVA_API_VERSION` together if they are incompatible.
 
+## The wiki
+
+The wiki lives in this repository under `docs/wiki/` (English pages plain, German pages with the suffix `-DE`, images in `docs/wiki/images/`) and is copied to the GitHub wiki by the workflow "Sync wiki" when it changes on `main`. **Do not edit the wiki in the GitHub web interface:** the next sync overwrites it (pages deleted in `docs/wiki/` are deleted there too). Wiki changes are normal pull requests (target `beta`, see above), merged into `main` with the release they describe, so the wiki matches the stable version.
+
+- Every page exists in English and German with the same structure (same headings, images, code blocks) and links to its twin.
+- `python3 scripts/check_wiki.py` checks links, anchors, images (under 1 MB, with alt text), Mermaid blocks and the DE/EN pairs; the workflow "Wiki check" runs it on every change.
+- Name the version from which a feature applies ("since 1.1.3").
+
 ## Stable interfaces
 
 [docs/stable-interfaces.md](docs/stable-interfaces.md) ([Deutsch](docs/stable-interfaces.de.md)) lists the services, entities, config keys, WebSocket commands and the panel configuration that stay stable within 1.x. It is generated from the code. If you add, rename or remove one of them, run
