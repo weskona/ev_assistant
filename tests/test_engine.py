@@ -2395,7 +2395,7 @@ def test_is_plausible_trip_consumption_grenzwerte_inklusiv():
 
 # ----- trip_end_soc_correction: nachtraegliche Fahrtende-Korrektur --------
 # Schwelle (max_delta) und Fenster (window_s) wie in const.py kalibriert:
-# 1.5 Prozentpunkte, 24h -- siehe dortigen Kommentar fuer die Herleitung
+# 1.5 Prozentpunkte, 24h (seit 1.1.3-beta.5: 45 min) -- siehe dortigen Kommentar fuer die Herleitung
 # aus echten Produktionsdaten (Groesse, nicht Dauer, unterscheidet
 # Nachzuegler von echten Ereignissen).
 

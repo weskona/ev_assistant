@@ -2,6 +2,13 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.1.3-beta.5] - 2026-12-30
+
+### Fixed
+
+- **Trip start SoC is taken before the trip, not after its first kilometres** (issue #135, reported by @markusdlugi). Vehicles whose SoC arrives bundled (whole percent, about every 15 minutes, SoC a few milliseconds before the odometer) were logged with the SoC of the moment the trip was detected, which already contained the first stretch of the trip: a short trip started and ended at the same value and showed 0 kWh, and longer trips lost their first part. Consumption per temperature and the average consumption were too low as a result. A trip now starts with the SoC at the end of the previous trip (after any correction), or after the last charge in between. A drop while parked counts towards the new trip (preconditioning, first stretch of the drive) if it is younger than 2 hours; an older drop is standby loss and moves the reference down. EV Assistant now keeps the last SoC values for this (new stored key `soc_history`).
+- **The late end-of-trip SoC correction now only applies within 45 minutes** (was 24 hours). A small drop (up to 1.5 percentage points) that arrives hours after a trip is usually the start of the next trip, not a delayed end value of the previous one, and used to be booked to the wrong trip. Trips that were already recorded wrongly are not repaired automatically.
+
 ## [1.1.3-beta.4] - 2026-12-30
 
 ### Fixed

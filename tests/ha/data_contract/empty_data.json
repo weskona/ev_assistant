@@ -66,6 +66,7 @@
  "plug_window_weekday_days": {},
  "savings_home_cost_start": null,
  "savings_home_kwh_start": null,
+ "soc_history": [],
  "soc_thresholds_notified": [],
  "soc_thresholds_was_charging": false,
  "temp_bucket_totals": {},

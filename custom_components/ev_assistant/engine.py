@@ -3252,6 +3252,54 @@ def trip_end_soc_correction(
     return new_soc
 
 
+def trip_start_soc(
+    history: list,
+    now_ts: float,
+    current_soc: Optional[float],
+    last_trip_end_ts: Optional[float],
+    last_trip_end_soc: Optional[float],
+    lookback_s: float,
+) -> Optional[float]:
+    """SoC, mit dem eine soeben erkannte Fahrt beginnt (Issue #135).
+
+    Der Fahrtdetektor erkennt eine Fahrt erst mit der ersten Aenderung des
+    Kilometerstands. Bei Sensoren mit gebuendelten Meldungen (ganze Prozent,
+    ~15 Minuten, SoC wenige ms VOR dem Kilometerstand) enthaelt der aktuelle SoC
+    dann schon das erste Stueck der Fahrt -- eine kurze Fahrt begann und endete
+    mit demselben Wert (0 kWh). Gesucht ist der SoC VOR der Fahrt:
+
+    - Referenz ist der End-SoC der vorigen Fahrt (nach evtl. Korrektur), sonst der
+      aelteste bekannte Wert im `history`.
+    - `history`: Liste von (Zeit, SoC) in zeitlicher Reihenfolge; nur Eintraege
+      nach dem Ende der vorigen Fahrt zaehlen.
+    - Ein ANSTIEG im Stand ist Laden: die Referenz springt auf den neuen Wert.
+    - Ein Rueckgang im Stand zaehlt zur neuen Fahrt (Vorkonditionierung, erstes
+      Stueck der Fahrt), solange er juenger als `lookback_s` ist; ein aelterer ist
+      Standby-Verlust und verschiebt die Referenz nach unten.
+    - Liegt der aktuelle SoC ueber der Referenz (zwischenzeitlich geladen),
+      gilt der aktuelle SoC.
+
+    Ohne jede Information der aktuelle SoC (bisheriges Verhalten)."""
+    cutoff = now_ts - lookback_s
+    ref = last_trip_end_soc
+    for entry in history or []:
+        try:
+            ts, soc = float(entry[0]), float(entry[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if last_trip_end_ts is not None and ts <= last_trip_end_ts:
+            continue
+        if ts > now_ts:
+            continue
+        if ref is None or soc > ref or ts <= cutoff:
+            ref = soc
+    if ref is None:
+        return current_soc
+    if current_soc is not None and current_soc > ref:
+        return current_soc
+    return ref
+
+
 def battery_capacity_samples(history: list, min_soc_delta: float = 20.0) -> list[dict]:
     """Leitet aus abgeschlossenen Fremdladungen (coordinator.py "history")
     mit ausreichend grossem SoC-Hub eine implizite Akku-Gesamtkapazitaet ab:
