@@ -660,7 +660,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # aufraeumen; Unload loescht nie, nur async_remove_entry.
     valid_ids = {e.entry_id for e in hass.config_entries.async_entries(DOMAIN)}
     await hass.async_add_executor_job(images.cleanup_orphans, images.image_dir(hass.config.config_dir), valid_ids)
-    entry.async_on_unload(entry.add_update_listener(_async_reload))
     _register_services(hass)
     domain_data = hass.data.setdefault(DOMAIN, {})
     if not domain_data.get(_WEBSOCKET_REGISTERED):
@@ -668,10 +667,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         domain_data[_WEBSOCKET_REGISTERED] = True
     await _async_register_panel(hass, entry)
     return True
-
-
-async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
 
 
 def _coordinator_for(hass: HomeAssistant, config_entry_id: str) -> EvAssistantCoordinator | None:
