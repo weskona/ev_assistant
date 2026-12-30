@@ -1,7 +1,7 @@
 /*
  * ev-assistant-glow-panel.js -- Wrapper, der die Glow-Karte (mg-car-dashboard.js,
- * Kopie aus deepblue120/glow-dashboard, Stand siehe GLOW_VERSION) als zweites
- * Sidebar-Panel einbettet. Das klassische Panel bleibt unveraendert.
+ * Autor deepblue120, seit 1.1.3-beta.8 in diesem Repository gepflegt, siehe
+ * docs/glow-card/CHANGELOG.md) als Sidebar-Panel einbettet.
  *
  * Die Karte (ab glow-dashboard v3.2) bringt keine fahrzeugspezifischen Defaults
  * mehr mit: Der Wrapper reicht die komplette Panel-Konfiguration als
