@@ -2,6 +2,12 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.1.3-beta.12] - 2026-12-31
+
+### Fixed
+
+- **Home charging kWh sensor no longer `total_increasing`.** The reconciliation with evcc's session log can lower the total when a session shrinks in evcc (a counter-booking). Home Assistant's recorder reads a drop on a `total_increasing` sensor as a meter reset and can distort the long-term statistics; the sensor is now `total`, like *Total kWh*. Home Assistant may show a repair hint about changed statistics metadata for this sensor once after the update (issue #126).
+
 ## [1.1.3-beta.11] - 2026-12-30
 
 ### Security
