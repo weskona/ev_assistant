@@ -105,3 +105,34 @@ def test_eingaben_bleiben_unveraendert_und_verzeichnis_ist_begrenzt():
     kwh = {"Test EV": 1.0}
     accumulate_sessions_ledger([session(1, 5)], {}, kwh, {}, ledger)
     assert ledger == {"x@1": ["Test EV", 1.0, 0.25, 1.0]} and kwh == {"Test EV": 1.0}
+
+
+def test_posten_fuer_periodengerechte_zuordnung():
+    # Session von Tag 1 ist neu zugeordnet, Wasserzeichen steht schon bei Tag 5.
+    r1 = run([session(5, 10)])
+    r2 = run([session(1, 20), session(5, 10)], r1)
+    assert [(p[0], p[2], p[3]) for p in r2["nachgebucht_posten"]] == [("Test EV", 20, 5.0)]
+    # Aenderung einer bekannten Session: nur die Differenz, mit created der Session.
+    r3 = run([session(1, 21.5), session(5, 10)], r2)
+    assert [(p[0], p[2], round(p[3], 3)) for p in r3["nachgebucht_posten"]] == [("Test EV", 1.5, 0.375)]
+    # Normale neue Session (neuer als das Wasserzeichen): kein Posten.
+    r4 = run([session(1, 21.5), session(5, 10), session(7, 3)], r3)
+    assert r4["nachgebucht_posten"] == []
+
+
+def test_shift_period_baselines_nur_fuer_fruehere_perioden():
+    from engine import shift_period_baselines_for_retro
+
+    periods = {
+        "day": {"key": "d1", "kwh": 100.0},
+        "month": {"key": "m1", "kwh": 80.0},
+        "year": {"key": "OLD", "kwh": 10.0},   # veraltet: bleibt unberuehrt
+    }
+    keys = {"day": "d1", "month": "m1", "year": "y1"}
+    starts = {"day": 1000.0, "month": 500.0, "year": 100.0}
+    # Session begann bei 700: vor "day" (1000), aber im Monat (>= 500).
+    items = [("Test EV", 700.0, 2.0, 0.5), ("Anderes", 700.0, 9.0, 9.0)]
+    out = shift_period_baselines_for_retro(periods, keys, starts, items, "Test EV", "kwh", 2)
+    assert out["day"]["kwh"] == 102.0      # Tageswert bleibt gleich
+    assert out["month"]["kwh"] == 80.0     # Monatswert steigt
+    assert out["year"]["kwh"] == 10.0

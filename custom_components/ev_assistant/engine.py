@@ -3909,7 +3909,10 @@ def accumulate_sessions_ledger(
     Rein funktional. Rueckgabe: {"watermarks", "kwh", "cost", "ledger",
     "nachgebucht": Zahl der rueckwirkend gebuchten/aktualisierten Sessions,
     "nachgebucht_kwh", "nachgebucht_kosten"} -- die letzten drei nur fuer das
-    Ereignisprotokoll (normale neue Sessions zaehlen nicht dazu)."""
+    Ereignisprotokoll (normale neue Sessions zaehlen nicht dazu); dazu
+    "nachgebucht_posten": [(fahrzeug, created, d_kwh, d_kosten)] je rueckwirkend
+    gebuchter Differenz (Grundlage der periodengerechten Zuordnung, siehe
+    shift_period_baselines_for_retro())."""
     wm = dict(watermarks)
     kwh = dict(kwh_acc)
     cost = dict(cost_acc)
@@ -3918,6 +3921,7 @@ def accumulate_sessions_ledger(
     retro_count = 0
     retro_kwh = 0.0
     retro_cost = 0.0
+    retro_items: list = []
     items = []
     for session in sessions or []:
         if not isinstance(session, dict):
@@ -3946,16 +3950,20 @@ def accumulate_sessions_ledger(
                     retro_count += 1
                     retro_kwh += energy
                     retro_cost += price
+                    retro_items.append((vehicle, created, energy, price))
         else:
             old_vehicle, old_energy, old_price = entry[0], float(entry[1]), float(entry[2])
             if old_vehicle == vehicle and abs(energy - old_energy) < 1e-6 and abs(price - old_price) < 1e-6:
                 continue
             if old_vehicle != vehicle:
+                retro_items.append((old_vehicle, created, -old_energy, -old_price))
+                retro_items.append((vehicle, created, energy, price))
                 kwh[old_vehicle] = max(0.0, kwh.get(old_vehicle, 0.0) - old_energy)
                 cost[old_vehicle] = max(0.0, cost.get(old_vehicle, 0.0) - old_price)
                 kwh[vehicle] = kwh.get(vehicle, 0.0) + energy
                 cost[vehicle] = cost.get(vehicle, 0.0) + price
             else:
+                retro_items.append((vehicle, created, energy - old_energy, price - old_price))
                 kwh[vehicle] = max(0.0, kwh.get(vehicle, 0.0) + energy - old_energy)
                 cost[vehicle] = max(0.0, cost.get(vehicle, 0.0) + price - old_price)
             book[key] = [vehicle, energy, price, created]
@@ -3970,6 +3978,7 @@ def accumulate_sessions_ledger(
     return {
         "watermarks": wm, "kwh": kwh, "cost": cost, "ledger": book,
         "nachgebucht": retro_count, "nachgebucht_kwh": round(retro_kwh, 3), "nachgebucht_kosten": round(retro_cost, 3),
+        "nachgebucht_posten": retro_items,
     }
 
 
@@ -5199,3 +5208,29 @@ def wh_to_kwh(value) -> Optional[float]:
     Gleiche Gueltigkeitspruefung wie watt_to_kw(), aber ohne Begrenzung
     nach unten (siehe coordinator.py::_set_home())."""
     return _scale_down_1000(value)
+
+
+def shift_period_baselines_for_retro(
+    periods: dict, period_keys: dict, period_starts: dict, items: list, vehicle: str, field: str, index: int
+) -> dict:
+    """Periodengerechte Zuordnung rueckwirkend gebuchter Sessions (Issue #126):
+    Der Periodenwert ist Gesamtstand minus Baseline. Eine Nachbuchung erhoeht
+    den Gesamtstand und damit jede laufende Periode. Gehoert die Session aber
+    in eine fruehere Periode (`created` vor dem Periodenbeginn), wird die
+    Baseline dieser Periode um dieselbe Differenz verschoben, sodass der
+    Periodenwert unveraendert bleibt. Sessions, die in der Periode begonnen
+    haben, erhoehen ihn wie bisher. `items`: Posten aus
+    accumulate_sessions_ledger()["nachgebucht_posten"]; `index` 2 = kWh,
+    3 = Kosten; `field` "kwh"/"cost". Nur Perioden mit aktuellem Schluessel;
+    eine veraltete Baseline setzt der Rollover ohnehin neu. Rein funktional."""
+    result = {}
+    for name, entry in (periods or {}).items():
+        if isinstance(entry, dict) and entry.get("key") == (period_keys or {}).get(name) and name in period_starts:
+            shift = sum(
+                float(item[index]) for item in items or []
+                if item[0] == vehicle and item[1] < period_starts[name]
+            )
+            if shift:
+                entry = {**entry, field: round(max(0.0, float(entry.get(field, 0.0)) + shift), 4)}
+        result[name] = entry
+    return result
