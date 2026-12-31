@@ -51,7 +51,9 @@ async def test_termine_werden_gelesen_und_als_zeitfenster_gespeichert(hass, coor
 
 async def test_verbrauch_vor_dem_start_zaehlt_danach_nicht(hass, coordinators):
     now = dt_util.now()
-    start = now - timedelta(hours=1)  # Urlaub hat vor einer Stunde begonnen
+    # Feste Tageszeit statt "jetzt - 1 h": sonst liegt die Fahrt davor (start - 3 h)
+    # kurz nach Mitternacht auf dem Vortag und der Test haengt von der Uhrzeit ab.
+    start = now.replace(hour=12, minute=0, second=0, microsecond=0)
     c, _ = await _make_coordinator(hass, coordinators, "uq2", events=[_event(start, now + timedelta(days=3))])
     await c.async_refresh_urlaub_kalender()
     c._book_vehicle_discharge_weekday(8.0, (start - timedelta(hours=3)).timestamp())  # Arbeitsweg am Vormittag
