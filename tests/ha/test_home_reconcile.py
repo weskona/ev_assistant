@@ -179,3 +179,36 @@ async def test_nachziehen_nach_frueherem_abgleich_ohne_summe_zu_erhoehen(hass):
     again = await c.async_reconcile_home_sessions(apply=True)
     assert again["applied"] is False and again["grund"] == "nichts zu korrigieren"
     assert c._ev_kwh_nonexternal_total_since_setup() - c.data["kwh_periods"]["month"]["kwh"] == 30.0
+
+
+async def test_automatische_nachbuchung_aendert_aktuelle_periode_nicht(hass):
+    """Eine nachtraeglich zugeordnete Session aus einer frueheren Periode erhoeht
+    die Laufsumme, aber nicht den Wert der laufenden Periode (Issue #126)."""
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.ev_assistant.const import DOMAIN  # noqa: F401
+
+    now = dt_util.now()
+    old = now.replace(year=now.year - 1, month=6, day=15, hour=8, minute=0, second=0, microsecond=0)
+    old_s = {
+        "id": 1, "created": old.isoformat(), "finished": (old.replace(hour=12)).isoformat(),
+        "vehicle": "Test EV", "chargedEnergy": 20.0, "price": 5.0,
+    }
+    recent = (now.replace(hour=0, minute=0, second=0, microsecond=0)).isoformat()
+    new_s = {
+        "id": 2, "created": recent, "finished": recent,
+        "vehicle": "Test EV", "chargedEnergy": 10.0, "price": 2.5,
+    }
+    c = await _setup(hass, [new_s])
+    c._accumulate_home_sessions([new_s])
+    c._update_kwh_periods()
+    c._update_cost_periods()
+    total_vorher = c.data["home_kwh_accumulated"]["Test EV"]
+    year_baseline = c.data["kwh_periods"]["year"]["kwh"]
+    assert c.data["kwh_periods"]["year"]["key"] == c._period_keys()["year"]
+    # alte Session erscheint nachtraeglich fuer das Fahrzeug
+    c._accumulate_home_sessions([old_s, new_s])
+    assert round(c.data["home_kwh_accumulated"]["Test EV"] - total_vorher, 3) == 20.0
+    # Jahres- und Monats-Baseline sind mitgewandert (Session liegt davor)
+    assert round(c.data["kwh_periods"]["year"]["kwh"] - year_baseline, 3) == 20.0
+    assert round(c.data["cost_periods"]["year"]["cost"], 3) >= 5.0

@@ -2,6 +2,12 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.1.3-beta.13] - 2026-12-31
+
+### Fixed
+
+- **Late-booked evcc sessions now land in the right period.** When a session is assigned to the vehicle later, or changes in evcc after it was booked, the automatic booking raised the running total and therefore also the *current* day, week, month and year, even if the session began in an earlier period. The baselines of the periods that began after the session are now shifted by the same amount, so only the periods the session actually began in change (a counter-booking works the same way). The total "since setup" is unchanged. Suggested by mtchecker in issue #126.
+
 ## [1.1.3-beta.12] - 2026-12-31
 
 ### Fixed
