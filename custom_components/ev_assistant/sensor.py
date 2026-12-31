@@ -614,7 +614,10 @@ class HomeKwhSensor(EvAssistantEntity, SensorEntity):
 
     _attr_translation_key = "home_kwh"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
-    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    # TOTAL statt TOTAL_INCREASING (Issue #126): der Abgleich mit evccs Log kann
+    # den Wert per Gegenbuchung senken (Session geaendert/verkleinert); der
+    # Recorder wuerde ein Absinken bei TOTAL_INCREASING als Zaehler-Reset werten.
+    _attr_state_class = SensorStateClass.TOTAL
     _attr_icon = "mdi:home-lightning-bolt"
 
     def __init__(self, coordinator, entry):
