@@ -299,6 +299,7 @@ from .engine import (
     restore_surplus_target_active,
     round_km_display,
     session_totals_since,
+    shift_period_baselines_for_retro,
     split_by_age,
     split_period_baseline_entry,
     sticky_min_soc,
@@ -1830,6 +1831,16 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         wm, kwh_acc, cost_acc = result["watermarks"], result["kwh"], result["cost"]
         self.data["home_session_ledger"] = result["ledger"]
         self.data["home_session_ledger_seeded"] = True
+        retro_items = [item for item in result.get("nachgebucht_posten") or [] if item[0] == veh]
+        if retro_items:
+            # Periodengerecht: gehoert die nachgebuchte Session in eine fruehere
+            # Periode, bleibt der Wert der laufenden Periode unveraendert.
+            starts = {name: dt.timestamp() for name, dt in self._period_start_datetimes().items()}
+            keys = self._period_keys()
+            for periods_key, field, index in (("kwh_periods", "kwh", 2), ("cost_periods", "cost", 3)):
+                self.data[periods_key] = shift_period_baselines_for_retro(
+                    self.data.get(periods_key) or {}, keys, starts, retro_items, veh, field, index
+                )
         if result["nachgebucht"]:
             # Session nachtraeglich einem Fahrzeug zugeordnet oder mit geaenderter
             # Energie/Kosten in evccs Log (Issue #126): Differenz wurde nachgebucht.
@@ -1869,6 +1880,17 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         self.data["home_cost_accumulated"] = cost_acc
         self._evcc_open_sums = open_session_sums(sessions, wm)
 
+    @staticmethod
+    def _period_start_datetimes() -> dict:
+        """Beginn der laufenden Perioden (Tag/Woche/Monat/Jahr), lokale Zeit."""
+        midnight = dt_util.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        return {
+            "day": midnight,
+            "week": midnight - timedelta(days=midnight.weekday()),
+            "month": midnight.replace(day=1),
+            "year": midnight.replace(month=1, day=1),
+        }
+
     def _home_period_catchup_plan(self, sessions: list, veh: Optional[str]) -> list:
         """Vorschau/Grundlage der periodengerechten Korrektur (siehe
         engine.plan_home_period_catchup()): je laufender Periode, was ihr Wert
@@ -1879,14 +1901,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
             # Gesamtstand noch nicht bekannt (erster Sessions-Abruf steht aus):
             # keine Periodenwerte raten.
             return []
-        now = dt_util.now()
-        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        starts = {
-            "day": midnight,
-            "week": midnight - timedelta(days=midnight.weekday()),
-            "month": midnight.replace(day=1),
-            "year": midnight.replace(month=1, day=1),
-        }
+        starts = self._period_start_datetimes()
         keys = self._period_keys()
         kwh_now = self._ev_kwh_nonexternal_total_since_setup()
         cost_now = self._ev_cost_nonexternal_total_since_setup()
