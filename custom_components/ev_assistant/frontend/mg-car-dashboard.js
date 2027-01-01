@@ -6,7 +6,7 @@
  */
 
 window.customCards = window.customCards || [];
-const VERSION = "4.0.14";
+const VERSION = "4.1.2";
 // merkt sich den letzten Wechsel der Adresse (auch wenn die Karte dabei aus- und neu eingehängt wird, z. B. durch Detailfenster)
 const NAV = (window.__glowCarNav = window.__glowCarNav || (() => {
   const n = { cur: location.pathname, t: 0 };
@@ -348,7 +348,7 @@ class MgCarDashboard extends HTMLElement {
         </div>
         <div class="grid sgrid" id="pset" hidden>
           <div class="col"><section class="panel" id="swart"></section><section class="panel" id="slk"></section><section class="panel" id="slog"></section></div>
-          <div class="col"><section class="panel" id="surl"></section><section class="panel" id="sucal" hidden></section><section class="panel" id="simg"></section><section class="panel" id="sdata"></section></div>
+          <div class="col"><section class="panel" id="surl"></section><section class="panel" id="sucal" hidden></section><section class="panel" id="simg"></section><section class="panel" id="sdata"></section><section class="panel" id="sglow" hidden></section></div>
         </div>
       </div><dialog class="dlg" id="cardlg"></dialog>`;
     this._built = true;
@@ -2232,7 +2232,7 @@ class MgCarDashboard extends HTMLElement {
 
   /* ---------- Unterseite „Einstellungen“ (Wartung, Ladekarten, Einstellungen aus ev_assistant) ---------- */
   _render_set() {
-    this._render_wart(); this._render_lk(); this._render_url(); this._render_ucal(); this._render_img(); this._render_data(); this._render_log();
+    this._render_wart(); this._render_lk(); this._render_url(); this._render_ucal(); this._render_img(); this._render_data(); this._render_glow(); this._render_log();
   }
   // nur neu zeichnen, wenn sich die Daten geändert haben (sonst gingen offene Datei-Auswahlen verloren)
   _setSig(el, sig) { if (el._sig === sig) return false; el._sig = sig; return true; }
@@ -2240,10 +2240,12 @@ class MgCarDashboard extends HTMLElement {
   _fmonth(iso) { if (!iso) return "–"; const d = new Date(iso); return isNaN(d) ? esc(iso) : d.toLocaleDateString(LOC, { month: "2-digit", year: "numeric" }); }
   _toast(message) { this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true })); }
   // ev_assistant-Dienst für das gewählte Fahrzeug aufrufen; Fehler im offenen Formular bzw. als Hinweis zeigen
-  _evaCall(service, data = {}) {
+  _evaCall(service, data = {}, returnResponse = false) {
     const config_entry_id = this._evaEntryId();
     if (!config_entry_id) { this._toast(T("ev_assistant nicht gefunden")); return Promise.reject(new Error(T("ev_assistant nicht gefunden"))); }
-    return Promise.resolve(this._hass.callService("ev_assistant", service, { config_entry_id, ...data })).catch((x) => {
+    return Promise.resolve(returnResponse
+      ? this._hass.callService("ev_assistant", service, { config_entry_id, ...data }, undefined, true, true)
+      : this._hass.callService("ev_assistant", service, { config_entry_id, ...data })).catch((x) => {
       const msg = x?.message || x?.error?.message || String(x);
       const err = this._dlg === "form" && this.shadowRoot.querySelector("#cardlg .ferr");
       if (err) err.textContent = msg; else this._toast(msg);
@@ -2365,19 +2367,55 @@ class MgCarDashboard extends HTMLElement {
     this._imgBusy = false; this._render_img();
   }
 
+  /* Karte als Dashboard-Karte bereitstellen (ev_assistant lädt sie dann auf jeder Home-Assistant-Seite, ohne Lovelace-Ressource).
+     Die Einstellung gilt für die ganze Instanz; ändern dürfen nur Administratoren. */
+  _glowLoad() {
+    const g = this._gl;
+    if (g.loading || !this._hass?.callWS) return;
+    g.loading = true;
+    this._hass.callWS({ type: "ev_assistant/settings_get" })
+      .then((r) => { g.on = Boolean(r && r.glow_card); g.err = null; g.failed = false; }, () => { g.on = null; g.failed = true; })
+      .then(() => { g.loading = false; if (this.isConnected) this._render_glow(); });
+  }
+  _glowSet(on) {
+    const g = this._gl;
+    if (g.busy) return;
+    g.busy = true; g.err = null; this._render_glow();
+    this._hass.callWS({ type: "ev_assistant/settings_set", glow_card: on })
+      .then((r) => { g.on = Boolean(r && r.glow_card); }, (x) => { g.err = T("Speichern fehlgeschlagen: {m}", { m: x?.message || x?.error?.message || String(x) }); })
+      .then(() => { g.busy = false; if (this.isConnected) this._render_glow(); });
+  }
+  _render_glow() {
+    const el = this.shadowRoot.getElementById("sglow");
+    if (!el) return;
+    const g = (this._gl = this._gl || { on: null, loading: false, failed: false, busy: false, err: null });
+    const admin = !!this._hass?.user?.is_admin;
+    el.hidden = !admin;
+    if (!admin) return;
+    if (g.on === null && !g.loading && !g.failed) { this._glowLoad(); }
+    if (!this._setSig(el, `${g.on}|${g.busy}|${g.failed}|${g.err || ""}`)) return;
+    const dis = g.busy || g.on === null ? " disabled" : "";
+    el.innerHTML = this._hd(T("Dashboard-Karte")) + `<div class="sblk"><div class="pnote">${T("Beim Einschalten steht diese Karte sofort als Dashboard-Karte custom:mg-car-dashboard zur Verfügung, ohne dass in Home Assistant eine Ressource angelegt werden muss. Die Einstellung gilt für alle Benutzer. Beim Ausschalten wird die Karte ab dem nächsten Laden der Seite nicht mehr bereitgestellt.")}</div>
+        <div class="srow"><button class="sbt ${g.on ? "" : "pri"}" data-act="set" data-k="glow-off" aria-pressed="${g.on === false}"${dis}>${T("Aus")}</button>
+        <button class="sbt ${g.on ? "pri" : ""}" data-act="set" data-k="glow-on" aria-pressed="${g.on === true}"${dis}>${T("An")}</button>
+        ${g.failed ? `<button class="sbt" data-act="set" data-k="glow-retry">${icon("mdi:refresh")}${T("Erneut versuchen")}</button>` : ""}</div>
+        ${g.err ? `<div class="pnote err" role="alert">${esc(g.err)}</div>` : ""}${g.failed ? `<div class="pnote err" role="alert">${T("Der Zustand konnte nicht gelesen werden.")}</div>` : ""}</div>`;
+  }
+
   /* Kennzahlen und Datensicherung */
   _render_data() {
     const el = this.shadowRoot.getElementById("sdata");
-    if (!this._setSig(el, "1" + (this._dataBusy || ""))) return;
+    const adm = !!this._hass?.user?.is_admin;   // Sicherung/Wiederherstellung/Zurücksetzen nur für Administratoren
+    if (!this._setSig(el, "1" + (this._dataBusy || "") + adm)) return;
     const b = this._dataBusy;
-    el.innerHTML = this._hd(T("Daten")) + `<div class="sblk"><h4>${T("Datensicherung")}</h4><div class="pnote">${T("Sichert Fahrtenbuch, Ladehistorie, Ladekarten, Wartungsplan, Kennzahlen und Ereignisprotokoll als Datei – ohne die Konfiguration (evcc-Host, Entitäten).")}</div>
+    el.innerHTML = this._hd(T("Daten")) + `${adm ? `<div class="sblk"><h4>${T("Datensicherung")}</h4><div class="pnote">${T("Sichert Fahrtenbuch, Ladehistorie, Ladekarten, Wartungsplan, Kennzahlen und Ereignisprotokoll als Datei – ohne die Konfiguration (evcc-Host, Entitäten).")}</div>
         <div class="srow"><button class="sbt" data-act="set" data-k="backup" ${b ? "disabled" : ""}>${icon("mdi:database-arrow-down-outline")}${b === "backup" ? T("Wird erstellt…") : T("Backup erstellen")}</button>
-        <label class="sbt">${icon("mdi:database-arrow-up-outline")}${T("Wiederherstellen…")}<input type="file" class="srestfile" accept="application/json" hidden></label></div></div>
+        <label class="sbt">${icon("mdi:database-arrow-up-outline")}${T("Wiederherstellen…")}<input type="file" class="srestfile" accept="application/json" hidden></label></div></div>` : ""}
       <div class="sblk"><h4>${T("Fahrtenbuch")}</h4><div class="pnote">${T("Export: alle Fahrten als CSV (Datum, Start, Ziel, km-Stände, Strecke). Import: Fahrten aus einer anderen Fahrtenbuch-App (CSV oder JSON) – vor dem Import gibt es eine Vorschau, schon vorhandene Fahrten (gleiche Startzeit) überspringt ev_assistant.")}</div>
         <div class="srow"><button class="sbt" data-act="set" data-k="fb-export" ${b ? "disabled" : ""}>${icon("mdi:file-delimited-outline")}${b === "fb" ? T("Wird erstellt…") : T("Als CSV exportieren")}</button>
         <label class="sbt">${icon("mdi:file-import-outline")}${T("Fahrten importieren…")}<input type="file" class="simpfile" accept=".csv,.txt,.json,text/csv,application/json" hidden></label></div></div>
-      <div class="sblk"><h4>${T("Kennzahlen seit Einrichtung")}</h4><div class="pnote">${T("Setzt Verbrauch, Ersparnis und CO₂-Ersparnis auf einen neuen Startpunkt – z. B. wenn sie durch fehlerhafte Sensordaten kurz nach der Einrichtung verzerrt sind. Fahrtenbuch, Ladehistorie, Leasing und Wartung bleiben unverändert.")}</div>
-        <div class="srow"><button class="sbt" data-act="set" data-k="reset">${icon("mdi:restart-alert")}${T("Zurücksetzen…")}</button></div></div>`;
+      ${adm ? `<div class="sblk"><h4>${T("Kennzahlen seit Einrichtung")}</h4><div class="pnote">${T("Setzt Verbrauch, Ersparnis und CO₂-Ersparnis auf einen neuen Startpunkt – z. B. wenn sie durch fehlerhafte Sensordaten kurz nach der Einrichtung verzerrt sind. Fahrtenbuch, Ladehistorie, Leasing und Wartung bleiben unverändert.")}</div>
+        <div class="srow"><button class="sbt" data-act="set" data-k="reset">${icon("mdi:restart-alert")}${T("Zurücksetzen…")}</button></div></div>`: ""}`;
   }
   /* Urlaubsmodus: ev_assistant liest ihn aus einer Entität (Optionen → „Urlaubs-Entität“, z. B. input_boolean.urlaub).
      Die Karte schaltet diese Entität. Gefunden über car.urlaub_entity, die Panel-Konfiguration oder den Namen. */
@@ -2546,10 +2584,15 @@ class MgCarDashboard extends HTMLElement {
     return out;
   }
 
-  // Datei, die ev_assistant unter /config/www ablegt, herunterladen
-  _download(name) {
-    const a = document.createElement("a"); a.href = `/local/${name}?t=${Date.now()}`; a.download = name; a.target = "_blank";
+  // Export-Antwort von ev_assistant ({filename, content}) als Datei speichern. Der Inhalt kommt über die
+  // angemeldete Verbindung; es liegt keine öffentlich abrufbare Datei mehr in /config/www.
+  _download(res) {
+    const r = res?.response || res, name = r?.filename, text = r?.content;
+    if (!name || typeof text !== "string") { this._toast(T("Export fehlgeschlagen: keine Daten erhalten.")); return; }
+    const url = URL.createObjectURL(new Blob([text], { type: "application/octet-stream" }));
+    const a = document.createElement("a"); a.href = url; a.download = name;
     this.shadowRoot.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
   _readRestore(file) {
     if (!file) return;
@@ -2577,6 +2620,8 @@ class MgCarDashboard extends HTMLElement {
   }
   _render_log() {
     const el = this.shadowRoot.getElementById("slog");
+    el.hidden = !this._hass?.user?.is_admin;   // Ereignisprotokoll nur für Administratoren
+    if (el.hidden) return;
     if (!el.querySelector(".sloglist")) {
       el.innerHTML = this._hd(T("Ereignisprotokoll"), `<button class="sbt" data-act="set" data-k="log-dl">${icon("mdi:file-download-outline")}${T("Herunterladen")}</button>`)
         + `<div class="pnote">${T("Die letzten ca. 14 Tage: Moduswechsel, erkannte Fremdladungen und Fahrten, Probleme.")}</div>
@@ -2894,11 +2939,13 @@ class MgCarDashboard extends HTMLElement {
     if (k === "save") return this._saveForm();
     if (k === "lk-sdel") return this._evaCall("delete_ladekarte_preisstufe", { karte_id: Number(ds.id), ab_datum: ds.ab }).catch(() => {});
     if (k === "img-clear") { this._imgBusy = true; this._render_img(); return this._evaCall("clear_vehicle_image").then(() => { this._imgStatus = T("Bild entfernt."); }, (x) => { this._imgStatus = x?.message || String(x); }).finally(() => { this._imgBusy = false; this._render_img(); }); }
+    if (k === "glow-on" || k === "glow-off") return this._glowSet(k === "glow-on");
+    if (k === "glow-retry") { this._gl.failed = false; this._glowLoad(); return this._render_glow(); }
     const id = this._evaEntryId();
-    if (k === "fb-export") { this._dataBusy = "fb"; this._render_data(); return this._evaCall("export_fahrtenbuch").then(() => this._download(`ev_assistant_fahrtenbuch_${id}.csv`), () => {}).finally(() => { this._dataBusy = null; this._render_data(); }); }
+    if (k === "fb-export") { this._dataBusy = "fb"; this._render_data(); return this._evaCall("export_fahrtenbuch", {}, true).then((r) => this._download(r), () => {}).finally(() => { this._dataBusy = null; this._render_data(); }); }
     if (k === "url-toggle") return this._urlToggle();
-    if (k === "backup") { this._dataBusy = "backup"; this._render_data(); return this._evaCall("export_backup").then(() => this._download(`ev_assistant_backup_${id}.json`), () => {}).finally(() => { this._dataBusy = null; this._render_data(); }); }
-    if (k === "log-dl") return this._evaCall("export_event_log").then(() => this._download(`ev_assistant_event_log_${id}.txt`), () => {});
+    if (k === "backup") { this._dataBusy = "backup"; this._render_data(); return this._evaCall("export_backup", {}, true).then((r) => this._download(r), () => {}).finally(() => { this._dataBusy = null; this._render_data(); }); }
+    if (k === "log-dl") return this._evaCall("export_event_log", {}, true).then((r) => this._download(r), () => {});
   }
 
   /* ---------- Werte ---------- */
@@ -4901,6 +4948,13 @@ const I18N = {
     "Kennzahlen seit Einrichtung": "Statistics since setup",
     "Setzt Verbrauch, Ersparnis und CO₂-Ersparnis auf einen neuen Startpunkt – z. B. wenn sie durch fehlerhafte Sensordaten kurz nach der Einrichtung verzerrt sind. Fahrtenbuch, Ladehistorie, Leasing und Wartung bleiben unverändert.": "Sets consumption, savings and CO₂ savings to a new starting point – e.g. if faulty sensor data shortly after setup has skewed them. Trip log, charging history, leasing and maintenance stay unchanged.",
     "Zurücksetzen…": "Reset…",
+    "Export fehlgeschlagen: keine Daten erhalten.": "Export failed: no data received.",
+    "Dashboard-Karte": "Dashboard card",
+    "Beim Einschalten steht diese Karte sofort als Dashboard-Karte custom:mg-car-dashboard zur Verfügung, ohne dass in Home Assistant eine Ressource angelegt werden muss. Die Einstellung gilt für alle Benutzer. Beim Ausschalten wird die Karte ab dem nächsten Laden der Seite nicht mehr bereitgestellt.": "When switched on, this card is available at once as the dashboard card custom:mg-car-dashboard, without adding a resource in Home Assistant. The setting applies to all users. When switched off, the card is no longer provided from the next page load.",
+    "An": "On",
+    "Erneut versuchen": "Try again",
+    "Der Zustand konnte nicht gelesen werden.": "The state could not be read.",
+    "Speichern fehlgeschlagen: {m}": "Saving failed: {m}",
     "Im Urlaub zählt ev_assistant die Tage nicht ins Nutzungsprofil und pausiert die evcc-Steuerung.": "During vacation, ev_assistant leaves the days out of the usage profile and pauses evcc control.",
     "Urlaub beenden": "End vacation",
     "Urlaub starten": "Start vacation",

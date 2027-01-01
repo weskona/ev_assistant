@@ -1,7 +1,7 @@
-"""Glow-Panel (einziges Panel, Karte aus deepblue120/glow-dashboard,
-siehe Issue #12): Registrierung, Schnittstellenversion und die mitgelieferten
-Dateien. Die Karte selbst wird nie von Hand editiert (glow-sync-check.yml);
-hier steht nur der Vertrag zwischen Integration und Karte."""
+"""Glow-Panel (einziges Panel, Karte von deepblue120, seit 1.1.3-beta.8 in diesem
+Repository gepflegt, siehe Issue #12 und docs/glow-card/CHANGELOG.md):
+Registrierung, Schnittstellenversion und die mitgelieferten Dateien. Hier steht
+der Vertrag zwischen Integration und Karte."""
 import re
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -12,10 +12,12 @@ FRONTEND = Path(__file__).resolve().parents[2] / "custom_components" / "ev_assis
 
 
 def test_glow_dateien_sind_vorhanden():
-    for name in ("ev-assistant-glow-panel.js", "mg-car-dashboard.js", "GLOW_VERSION"):
+    for name in ("ev-assistant-glow-panel.js", "mg-car-dashboard.js", "LICENSE-glow-card.txt", "OFL-Outfit.txt"):
         assert (FRONTEND / name).is_file(), name
-    ref = (FRONTEND / "GLOW_VERSION").read_text(encoding="utf-8").strip()
-    assert re.fullmatch(r"v\d+\.\d+\.\d+", ref) or re.fullmatch(r"[0-9a-f]{7,40}", ref), ref
+    card = (FRONTEND / "mg-car-dashboard.js").read_text(encoding="utf-8")
+    version = re.search(r'^const VERSION = "(\d+\.\d+\.\d+)";', card, re.M)
+    assert version, "VERSION der Karte nicht gefunden"
+    assert "deepblue120" in (FRONTEND / "LICENSE-glow-card.txt").read_text(encoding="utf-8")
     assert (FRONTEND / "mg-car-dashboard.js").stat().st_size > 10_000
 
 

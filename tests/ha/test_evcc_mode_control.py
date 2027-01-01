@@ -2368,16 +2368,18 @@ async def test_reset_lifetime_kpis_faehrt_wallbox_energy_start_immer_uncondition
 
 # ----- async_export_backup / async_restore_backup ------------------------------
 
-async def test_export_backup_schreibt_json_mit_config_snapshot(hass, coordinators):
+async def test_export_backup_liefert_json_mit_config_snapshot_ohne_datei(hass, coordinators):
     import json
 
     coordinator, entry = await _make_coordinator(hass, coordinators, "bkp1")
     coordinator.data["totals"] = {"kwh": 42.0, "kosten": 10.0, "count": 3}
 
-    path = await coordinator.async_export_backup()
+    res = await coordinator.async_export_backup()
 
-    with open(path, encoding="utf-8") as f:
-        payload = json.load(f)
+    assert res["filename"] == f"ev_assistant_backup_{entry.entry_id}.json"
+    import os
+    assert not os.path.exists(hass.config.path("www", res["filename"]))  # nie oeffentlich ablegen
+    payload = json.loads(res["content"])
     assert payload["totals"]["kwh"] == 42.0
     assert payload["_config_snapshot_readonly"]["options"] == dict(entry.options)
 
@@ -2401,7 +2403,7 @@ async def test_restore_backup_ersetzt_data_und_legt_pre_restore_backup_an(hass, 
     assert "_config_snapshot_readonly" not in coordinator.data
     coordinator.hass.config_entries.async_reload.assert_called()
 
-    pre_restore_path = hass.config.path("www", f"ev_assistant_backup_pre_restore_{entry.entry_id}.json")
+    pre_restore_path = hass.config.path(".storage", f"ev_assistant_backup_pre_restore_{entry.entry_id}.json")
     with open(pre_restore_path, encoding="utf-8") as f:
         pre_restore = json.load(f)
     assert pre_restore["totals"]["kwh"] == 5.0

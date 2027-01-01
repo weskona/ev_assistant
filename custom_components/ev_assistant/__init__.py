@@ -8,10 +8,10 @@ from pathlib import Path
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers import config_validation as cv
 
-from . import images
+from . import data_transfer, glow_card, images
 from . import websocket_api as ev_websocket_api
 from .const import (
     CONF_EVCC_VEHICLE_NAME,
@@ -58,6 +58,7 @@ from .const import (
     SERVICE_LOG_TRIP,
     SERVICE_MARK_MAINTENANCE_DONE,
     SERVICE_REBUILD_DEPARTURE_PROFILE,
+    SERVICE_RECONCILE_HOME_SESSIONS,
     SERVICE_RESET_LIFETIME_KPIS,
     SERVICE_RESTORE_BACKUP,
     SERVICE_SET_EVCC_CHARGE_PLAN,
@@ -376,6 +377,11 @@ REBUILD_DEPARTURE_PROFILE_SCHEMA = vol.Schema({
     vol.Optional("home_ort"): str,
 })
 
+RECONCILE_HOME_SESSIONS_SCHEMA = vol.Schema({
+    vol.Required("config_entry_id"): str,
+    vol.Optional("apply", default=False): bool,
+})
+
 RESET_LIFETIME_KPIS_SCHEMA = vol.Schema({
     vol.Required("config_entry_id"): str,
     vol.Optional("home_kwh_since_setup"): vol.Coerce(float),
@@ -654,18 +660,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # aufraeumen; Unload loescht nie, nur async_remove_entry.
     valid_ids = {e.entry_id for e in hass.config_entries.async_entries(DOMAIN)}
     await hass.async_add_executor_job(images.cleanup_orphans, images.image_dir(hass.config.config_dir), valid_ids)
-    entry.async_on_unload(entry.add_update_listener(_async_reload))
+    # Exporte frueherer Versionen lagen in www/ (ohne Anmeldung unter /local/ abrufbar): wegraeumen
+    moved = await hass.async_add_executor_job(
+        data_transfer.move_legacy_public_exports,
+        hass.config.path("www"), hass.config.path("ev_assistant_exports"),
+    )
+    if moved:
+        _LOGGER.warning(
+            "EV Assistant: %d alte Exportdatei(en) aus www/ nach %s verschoben (waren ohne Anmeldung abrufbar): %s",
+            len(moved), hass.config.path("ev_assistant_exports"), ", ".join(moved),
+        )
     _register_services(hass)
     domain_data = hass.data.setdefault(DOMAIN, {})
     if not domain_data.get(_WEBSOCKET_REGISTERED):
         ev_websocket_api.async_register(hass)
         domain_data[_WEBSOCKET_REGISTERED] = True
     await _async_register_panel(hass, entry)
+    await glow_card.async_setup_glow_card(hass, glow_card.integration_version(hass))
     return True
-
-
-async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
 
 
 def _coordinator_for(hass: HomeAssistant, config_entry_id: str) -> EvAssistantCoordinator | None:
@@ -739,10 +751,24 @@ def _register_services(hass: HomeAssistant) -> None:
         if coordinator:
             await coordinator.async_discard_trip(call.data.get("start_ts"))
 
-    async def _handle_export_trips(call: ServiceCall) -> None:
+    async def _require_admin(call: ServiceCall) -> None:
+        """Dienste, die den ganzen Zustand lesen/ersetzen/loeschen, nur fuer Administratoren.
+        Aufrufe ohne Benutzer (Automationen, Skripte, YAML) bleiben erlaubt."""
+        if not call.context.user_id:
+            return
+        user = await hass.auth.async_get_user(call.context.user_id)
+        if user is not None and not user.is_admin:
+            raise Unauthorized(context=call.context, permission="admin")
+
+    async def _handle_export_trips(call: ServiceCall) -> dict:
+        coordinator = _coordinator_for(hass, call.data["config_entry_id"])
+        return await coordinator.async_export_fahrtenbuch() if coordinator else {}
+
+    async def _handle_reconcile_home_sessions(call: ServiceCall) -> dict:
         coordinator = _coordinator_for(hass, call.data["config_entry_id"])
         if coordinator:
-            await coordinator.async_export_fahrtenbuch()
+            return await coordinator.async_reconcile_home_sessions(call.data["apply"])
+        return {}
 
     async def _handle_rebuild_departure_profile(call: ServiceCall) -> dict:
         coordinator = _coordinator_for(hass, call.data["config_entry_id"])
@@ -750,12 +776,13 @@ def _register_services(hass: HomeAssistant) -> None:
             return await coordinator.async_rebuild_departure_profile(call.data.get("home_ort"))
         return {}
 
-    async def _handle_export_event_log(call: ServiceCall) -> None:
+    async def _handle_export_event_log(call: ServiceCall) -> dict:
+        await _require_admin(call)
         coordinator = _coordinator_for(hass, call.data["config_entry_id"])
-        if coordinator:
-            await coordinator.async_export_event_log()
+        return await coordinator.async_export_event_log() if coordinator else {}
 
     async def _handle_reset_lifetime_kpis(call: ServiceCall) -> None:
+        await _require_admin(call)
         coordinator = _coordinator_for(hass, call.data["config_entry_id"])
         if coordinator:
             await coordinator.async_reset_lifetime_kpis(
@@ -764,12 +791,13 @@ def _register_services(hass: HomeAssistant) -> None:
                 km_driven=call.data.get("km_driven"),
             )
 
-    async def _handle_export_backup(call: ServiceCall) -> None:
+    async def _handle_export_backup(call: ServiceCall) -> dict:
+        await _require_admin(call)
         coordinator = _coordinator_for(hass, call.data["config_entry_id"])
-        if coordinator:
-            await coordinator.async_export_backup()
+        return await coordinator.async_export_backup() if coordinator else {}
 
     async def _handle_restore_backup(call: ServiceCall) -> None:
+        await _require_admin(call)
         coordinator = _coordinator_for(hass, call.data["config_entry_id"])
         if coordinator:
             await coordinator.async_restore_backup(call.data["backup_data"])
@@ -1063,18 +1091,29 @@ def _register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, SERVICE_DELETE, _handle_delete, schema=DELETE_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_LOG_TRIP, _handle_log_trip, schema=LOG_TRIP_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_DISCARD_TRIP, _handle_discard_trip, schema=DISCARD_TRIP_SCHEMA)
-    hass.services.async_register(DOMAIN, SERVICE_EXPORT_TRIPS, _handle_export_trips, schema=EXPORT_TRIPS_SCHEMA)
     hass.services.async_register(
-        DOMAIN, SERVICE_EXPORT_EVENT_LOG, _handle_export_event_log, schema=EXPORT_EVENT_LOG_SCHEMA
+        DOMAIN, SERVICE_EXPORT_TRIPS, _handle_export_trips, schema=EXPORT_TRIPS_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_EXPORT_EVENT_LOG, _handle_export_event_log, schema=EXPORT_EVENT_LOG_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(
         DOMAIN, SERVICE_REBUILD_DEPARTURE_PROFILE, _handle_rebuild_departure_profile,
         schema=REBUILD_DEPARTURE_PROFILE_SCHEMA, supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(
+        DOMAIN, SERVICE_RECONCILE_HOME_SESSIONS, _handle_reconcile_home_sessions,
+        schema=RECONCILE_HOME_SESSIONS_SCHEMA, supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
         DOMAIN, SERVICE_RESET_LIFETIME_KPIS, _handle_reset_lifetime_kpis, schema=RESET_LIFETIME_KPIS_SCHEMA
     )
-    hass.services.async_register(DOMAIN, SERVICE_EXPORT_BACKUP, _handle_export_backup, schema=EXPORT_BACKUP_SCHEMA)
+    hass.services.async_register(
+        DOMAIN, SERVICE_EXPORT_BACKUP, _handle_export_backup, schema=EXPORT_BACKUP_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     hass.services.async_register(
         DOMAIN, SERVICE_RESTORE_BACKUP, _handle_restore_backup, schema=RESTORE_BACKUP_SCHEMA
     )
@@ -1179,6 +1218,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # deshalb nur auf verbleibende Coordinators pruefen.
         if not any(isinstance(v, EvAssistantCoordinator) for v in hass.data[DOMAIN].values()):
             _async_unregister_panel(hass)
+            glow_card.async_unload_glow_card(hass)
             for service in (
                 SERVICE_LOG, SERVICE_DISCARD, SERVICE_SIMULATE, SERVICE_EDIT, SERVICE_DELETE,
                 SERVICE_LOG_TRIP, SERVICE_DISCARD_TRIP, SERVICE_EXPORT_TRIPS, SERVICE_EXPORT_EVENT_LOG,
@@ -1188,7 +1228,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 SERVICE_ADD_LADEKARTE_PREISSTUFE, SERVICE_DELETE_LADEKARTE_PREISSTUFE,
                 SERVICE_ADD_MAINTENANCE, SERVICE_EDIT_MAINTENANCE, SERVICE_DELETE_MAINTENANCE,
                 SERVICE_MARK_MAINTENANCE_DONE, SERVICE_URLAUB_SEIT, SERVICE_URLAUB_RUECKGAENGIG,
-                SERVICE_REBUILD_DEPARTURE_PROFILE,
+                SERVICE_REBUILD_DEPARTURE_PROFILE, SERVICE_RECONCILE_HOME_SESSIONS,
                 SERVICE_SET_WEEKLY_FULL_CHARGE_ENABLED, SERVICE_SET_EVCC_MODE_CONTROL_TARGET_SOC_MAX,
                 SERVICE_SET_EVCC_REALTIME_OVERRIDE_MIN_SOLAR_SHARE,
                 SERVICE_SET_EVCC_MODE_CONTROL_PAUSE,

@@ -118,9 +118,9 @@ async def test_backup_export_hat_die_zusagte_struktur_und_restore_ist_ein_roundt
     coordinator = await _coordinator(hass, coordinators, entry)
     coordinator.data["history"] = [{"config_entry_id": "dc2", "kwh": 5.0, "kosten": 1.5, "erfasst_ts": 1_700_000_100}]
 
-    path = await coordinator.async_export_backup()
-    assert os.path.basename(path) == "ev_assistant_backup_dc2.json"
-    exported = json.loads(Path(path).read_text(encoding="utf-8"))
+    res = await coordinator.async_export_backup()
+    assert res["filename"] == "ev_assistant_backup_dc2.json"
+    exported = json.loads(res["content"])
     assert set(exported) == set(coordinator.data) | {"_config_snapshot_readonly"}
     assert set(exported["_config_snapshot_readonly"]) == {"data", "options"}
     assert set(exported) >= set(_empty_data())
@@ -130,7 +130,7 @@ async def test_backup_export_hat_die_zusagte_struktur_und_restore_ist_ein_roundt
     assert await coordinator.async_restore_backup(json.dumps(exported)) is True
     assert "_config_snapshot_readonly" not in coordinator.data
     assert coordinator.data["history"] == exported["history"]
-    assert Path(hass.config.path("www", "ev_assistant_backup_pre_restore_dc2.json")).is_file()
+    assert Path(hass.config.path(".storage", "ev_assistant_backup_pre_restore_dc2.json")).is_file()
 
     # Ablehnungen aendern nichts
     before = json.dumps(coordinator.data, sort_keys=True)
@@ -156,9 +156,9 @@ async def test_fahrtenbuch_csv_export_und_import_sind_ein_roundtrip(hass, hass_s
     ]
     coordinator.data["fahrten"] = list(fahrten)
 
-    path = await coordinator.async_export_fahrtenbuch()
-    assert os.path.basename(path) == "ev_assistant_fahrtenbuch_dc3.csv"
-    rows = list(csv.reader(io.StringIO(Path(path).read_text(encoding="utf-8")), delimiter=";"))
+    res = await coordinator.async_export_fahrtenbuch()
+    assert res["filename"] == "ev_assistant_fahrtenbuch_dc3.csv"
+    rows = list(csv.reader(io.StringIO(res["content"]), delimiter=";"))
     assert len(rows) == 3, "Kopfzeile plus zwei Fahrten"
     assert rows[0] == ["Datum", "Start", "Ziel", "km Start", "km Ende", "Strecke (km)"]
     # chronologisch aufsteigend: die Fahrt vom 01.01. zuerst

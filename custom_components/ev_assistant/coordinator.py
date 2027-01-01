@@ -6,7 +6,7 @@ import time
 from datetime import date, datetime, timedelta
 from typing import Callable, Optional
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -181,6 +181,7 @@ from .const import (
     RANGE_MIN_TOTAL_KM,
     RANGE_TEMP_SIGMA_C,
     RANGE_WINDOW_DAYS,
+    SOC_HISTORY_MAX_ENTRIES,
     STORAGE_KEY,
     STORAGE_VERSION,
     TANKERKOENIG_GRACE_S,
@@ -192,6 +193,7 @@ from .const import (
     TRIP_CONSUMPTION_MIN_KWH_100KM,
     TRIP_END_SOC_CORRECTION_MAX_DELTA,
     TRIP_END_SOC_CORRECTION_WINDOW_S,
+    TRIP_START_SOC_LOOKBACK_S,
     URLAUB_KALENDER_AHEAD_DAYS,
     URLAUB_KALENDER_BACK_DAYS,
     URLAUB_KALENDER_REFRESH_MIN,
@@ -210,6 +212,7 @@ from .const import (
 )
 from .data_transfer import DataTransfer
 from .engine import (
+    HOME_RECONCILE_MIN_KWH,
     PLUG_MAX_DEPARTURES_PER_DAY,
     ChargeDetector,
     ChargeSample,
@@ -220,7 +223,7 @@ from .engine import (
     TripDetector,
     TripSample,
     ac_dc_breakdown_from_totals,
-    accumulate_new_sessions,
+    accumulate_sessions_ledger,
     aggregate_sessions_by_vehicle,
     anbieter_breakdown_from_totals,
     append_recent_weekday_day,
@@ -262,6 +265,7 @@ from .engine import (
     home_charging_tick_split,
     home_session_continues,
     home_session_solar_and_cost,
+    home_sessions_as_evcc_sessions,
     house_weekday_usage_profile,
     intervals_contain,
     intervals_coverage_s,
@@ -283,6 +287,8 @@ from .engine import (
     parse_hhmm_minutes,
     period_key_for_date,
     period_start_date,
+    plan_home_period_catchup,
+    plan_home_sessions_reconciliation,
     plug_departure_profile,
     pop_pending,
     previous_period_date,
@@ -293,6 +299,7 @@ from .engine import (
     restore_surplus_target_active,
     round_km_display,
     session_totals_since,
+    shift_period_baselines_for_retro,
     split_by_age,
     split_period_baseline_entry,
     sticky_min_soc,
@@ -304,6 +311,7 @@ from .engine import (
     trip_consumption_contribution,
     trip_discharge_pct,
     trip_end_soc_correction,
+    trip_start_soc,
     trip_weekday_kwh_parts,
     update_period_baseline,
     vacation_ranges_add,
@@ -401,6 +409,13 @@ def _empty_data() -> dict:
         # "created" der zuletzt gezaehlten Session sowie die persistierten
         # Laufsummen kWh/Kosten.
         "home_session_watermark": {},
+        # Session-Verzeichnis (siehe engine.accumulate_sessions_ledger()): je
+        # evcc-Session [Fahrzeug, kWh, Kosten, created], was fuer sie gebucht wurde;
+        # "seeded" = Migration der Bestandsinstallation ist erfolgt.
+        "home_session_ledger": {},
+        "home_session_ledger_seeded": False,
+        # Stand der Laufsummen vor dem letzten Abgleich (Dienst reconcile_home_sessions)
+        "home_totals_vor_abgleich": None,
         "home_kwh_accumulated": {},
         "home_cost_accumulated": {},
         "home_cost_last_known": None,
@@ -455,6 +470,8 @@ def _empty_data() -> dict:
         "trip_detector_state": None,
         "trip_start_zone": None,
         "trip_start_soc": None,
+        # Letzte SoC-Werte [Zeit, SoC] fuer engine.trip_start_soc() (Issue #135)
+        "soc_history": [],
         "trip_start_temp": None,
         "odo_periods": {},
         "cost_periods": {},
@@ -762,7 +779,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         # weiter, auch ohne neue Fahrt) verkettet. Vertrags-Identitaet
         # (Start-km + End-Datum, siehe _check_leasing_thresholds()) ebenfalls
         # im Schluessel -- ein Reconfigure loest ohnehin einen kompletten
-        # Coordinator-Reload aus (siehe __init__.py::_async_reload()), das
+        # Coordinator-Reload aus (Reload per async_schedule_reload()), das
         # ist also nur zusaetzliche Absicherung, keine Notwendigkeit.
         self._leasing_cache: Optional[tuple[tuple, dict]] = None
         # Start-Anker (SoC + Wallbox-kWh) einer laufenden Heim-Ladesession,
@@ -1803,12 +1820,35 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         # Migration/Baseline-Reparatur fuer dieses Fahrzeug liefe nie.
         seeded = self.data.setdefault("home_acc_seeded", [])
         first_run = bool(veh) and veh not in seeded
-        wm, kwh_acc, cost_acc = accumulate_new_sessions(
+        result = accumulate_sessions_ledger(
             sessions,
             wm_store,
             self.data.get("home_kwh_accumulated") or {},
             self.data.get("home_cost_accumulated") or {},
+            self.data.get("home_session_ledger") or {},
+            seed=not self.data.get("home_session_ledger_seeded"),
         )
+        wm, kwh_acc, cost_acc = result["watermarks"], result["kwh"], result["cost"]
+        self.data["home_session_ledger"] = result["ledger"]
+        self.data["home_session_ledger_seeded"] = True
+        retro_items = [item for item in result.get("nachgebucht_posten") or [] if item[0] == veh]
+        if retro_items:
+            # Periodengerecht: gehoert die nachgebuchte Session in eine fruehere
+            # Periode, bleibt der Wert der laufenden Periode unveraendert.
+            starts = {name: dt.timestamp() for name, dt in self._period_start_datetimes().items()}
+            keys = self._period_keys()
+            for periods_key, field, index in (("kwh_periods", "kwh", 2), ("cost_periods", "cost", 3)):
+                self.data[periods_key] = shift_period_baselines_for_retro(
+                    self.data.get(periods_key) or {}, keys, starts, retro_items, veh, field, index
+                )
+        if result["nachgebucht"]:
+            # Session nachtraeglich einem Fahrzeug zugeordnet oder mit geaenderter
+            # Energie/Kosten in evccs Log (Issue #126): Differenz wurde nachgebucht.
+            self._log_event(
+                "home_sessions_nachgebucht",
+                f"Heimladen: {result['nachgebucht']} evcc-Session(s) nachgebucht "
+                f"({result['nachgebucht_kwh']} kWh, {result['nachgebucht_kosten']} Kosten)",
+            )
         if first_run:
             wm.setdefault(veh, 0.0)
             visible_kwh, visible_cost = session_totals_since(sessions, veh, None)
@@ -1839,6 +1879,134 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         self.data["home_kwh_accumulated"] = kwh_acc
         self.data["home_cost_accumulated"] = cost_acc
         self._evcc_open_sums = open_session_sums(sessions, wm)
+
+    @staticmethod
+    def _period_start_datetimes() -> dict:
+        """Beginn der laufenden Perioden (Tag/Woche/Monat/Jahr), lokale Zeit."""
+        midnight = dt_util.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        return {
+            "day": midnight,
+            "week": midnight - timedelta(days=midnight.weekday()),
+            "month": midnight.replace(day=1),
+            "year": midnight.replace(month=1, day=1),
+        }
+
+    def _home_period_catchup_plan(self, sessions: list, veh: Optional[str]) -> list:
+        """Vorschau/Grundlage der periodengerechten Korrektur (siehe
+        engine.plan_home_period_catchup()): je laufender Periode, was ihr Wert
+        mindestens zu niedrig ist. Periodenwert = aktueller Gesamtstand minus
+        Baseline; Perioden mit veraltetem Schluessel (Rollover steht aus) oder
+        ohne Eintrag bleiben aussen vor."""
+        if not veh or self._home_kwh_since_setup() is None:
+            # Gesamtstand noch nicht bekannt (erster Sessions-Abruf steht aus):
+            # keine Periodenwerte raten.
+            return []
+        starts = self._period_start_datetimes()
+        keys = self._period_keys()
+        kwh_now = self._ev_kwh_nonexternal_total_since_setup()
+        cost_now = self._ev_cost_nonexternal_total_since_setup()
+        kwh_periods = self.data.get("kwh_periods") or {}
+        cost_periods = self.data.get("cost_periods") or {}
+        values = {}
+        for name in starts:
+            k, c = kwh_periods.get(name), cost_periods.get(name)
+            if isinstance(k, dict) and isinstance(c, dict) and k.get("key") == keys[name] and c.get("key") == keys[name]:
+                values[name] = {"kwh": kwh_now - float(k.get("kwh", 0.0)), "kosten": cost_now - float(c.get("cost", 0.0))}
+        return plan_home_period_catchup(
+            sessions, veh, {name: dt.timestamp() for name, dt in starts.items()}, values
+        )
+
+    async def async_reconcile_home_sessions(self, apply: bool = False) -> dict:
+        """Abgleich der Heimladen-Summen mit evccs Ladelogbuch (Issue #126,
+        Dienst reconcile_home_sessions). Standard: nur VORSCHAU, es wird nichts
+        geaendert. Holt evccs Sessions frisch, bucht zuerst ueber das Session-
+        Verzeichnis alles nach, was darueber sauber nachzubuchen ist, und
+        vergleicht dann je Fahrzeug die Log-Summe mit der Laufsumme (siehe
+        engine.plan_home_sessions_reconciliation(): nur Mindest-Korrektur, die
+        Laufsumme wird nie gesenkt) UND je laufender Periode (Tag/Woche/Monat/
+        Jahr) den Periodenwert mit den Sessions, die in der Periode begonnen
+        haben (engine.plan_home_period_catchup(), ebenfalls nur eine Untergrenze).
+
+        `apply=True` fuer das Fahrzeug DIESES Eintrags: (1) die Differenz kommt
+        auf die Laufsumme (kWh und Kosten), "seit Einrichtung" steigt; (2) die
+        Perioden-Baselines werden zunaechst um dieselbe Differenz geschoben (die
+        Korrektur ist nicht Ladung von heute) und dann um die je Periode
+        belegbare Menge wieder zurueckgenommen, sodass Monat/Jahr usw. die
+        Sessions enthalten, die in ihnen begonnen haben. Der Periodenteil laeuft
+        auch ohne Differenz der Laufsumme -- so laesst sich ein frueherer Abgleich
+        (Beta 2, der die Korrektur aus allen Perioden herausgerechnet hat)
+        nachziehen, ohne die Gesamtsummen erneut zu erhoehen. Der Stand vor dem
+        Abgleich bleibt in "home_totals_vor_abgleich" gesichert. Ohne evcc, ohne
+        erfolgreichen Sessions-Abruf oder ohne Session mit Fahrzeug passiert nichts."""
+        if self._evcc_client is None:
+            return {"applied": False, "grund": "evcc ist nicht konfiguriert", "fahrzeuge": [], "perioden": []}
+        sessions = await self._evcc_client.async_get_sessions()
+        if self._evcc_client.last_sessions_ok is False or not sessions:
+            return {
+                "applied": False, "grund": "evccs Ladelogbuch konnte nicht gelesen werden",
+                "fahrzeuge": [], "perioden": [],
+            }
+        # Neu zugeordnete/geaenderte Sessions laufen zuerst durch das Verzeichnis.
+        self._accumulate_home_sessions(sessions)
+        veh = self._evcc_vehicle_key()
+        plan = plan_home_sessions_reconciliation(
+            sessions, self.data.get("home_kwh_accumulated"), self.data.get("home_cost_accumulated")
+        )
+        for row in plan:
+            row["dieser_eintrag"] = row["fahrzeug"] == veh
+        mine = next((row for row in plan if row["dieser_eintrag"]), None)
+        catchup = self._home_period_catchup_plan(sessions, veh) if mine is not None else []
+        catchup_fix = [
+            row for row in catchup if row["differenz_kwh"] > HOME_RECONCILE_MIN_KWH or row["differenz_kosten"] >= 0.01
+        ]
+        result: dict = {"applied": False, "fahrzeuge": plan, "fahrzeug": veh, "perioden": catchup}
+        totals_fix = mine is not None and mine["korrigierbar"]
+        if not apply or not (totals_fix or catchup_fix):
+            if apply:
+                result["grund"] = "nichts zu korrigieren"
+            return result
+        d_kwh = mine["differenz_kwh"] if totals_fix else 0.0
+        d_cost = mine["differenz_kosten"] if totals_fix else 0.0
+        self.data["home_totals_vor_abgleich"] = {
+            "ts": dt_util.utcnow().timestamp(), "fahrzeug": veh,
+            "kwh": mine["gebucht_kwh"], "kosten": mine["gebucht_kosten"],
+            "delta_kwh": d_kwh, "delta_kosten": d_cost,
+            "perioden": {r["periode"]: [r["differenz_kwh"], r["differenz_kosten"]] for r in catchup_fix},
+        }
+        if totals_fix:
+            self.data["home_kwh_accumulated"] = {
+                **(self.data.get("home_kwh_accumulated") or {}),
+                veh: round(float((self.data.get("home_kwh_accumulated") or {}).get(veh, 0.0)) + d_kwh, 4),
+            }
+            self.data["home_cost_accumulated"] = {
+                **(self.data.get("home_cost_accumulated") or {}),
+                veh: round(float((self.data.get("home_cost_accumulated") or {}).get(veh, 0.0)) + d_cost, 4),
+            }
+        by_period = {r["periode"]: r for r in catchup_fix}
+        for periods_key, field, delta, diff_key in (
+            ("kwh_periods", "kwh", d_kwh, "differenz_kwh"),
+            ("cost_periods", "cost", d_cost, "differenz_kosten"),
+        ):
+            periods = self.data.get(periods_key) or {}
+            fixed = {}
+            for name, entry in periods.items():
+                if isinstance(entry, dict):
+                    shift = delta - (by_period[name][diff_key] if name in by_period else 0.0)
+                    entry = {**entry, field: round(max(0.0, float(entry.get(field, 0.0)) + shift), 4)}
+                fixed[name] = entry
+            self.data[periods_key] = fixed
+        self._update_kwh_periods()
+        self._update_cost_periods()
+        teile = ", ".join(f"{r['periode']} +{r['differenz_kwh']} kWh" for r in catchup_fix) or "keine"
+        self._log_event(
+            "home_sessions_abgeglichen",
+            f"Heimladen: mit evccs Ladelogbuch abgeglichen, Laufsumme +{d_kwh} kWh, +{d_cost} Kosten; "
+            f"Perioden: {teile}; alter Stand in home_totals_vor_abgleich gesichert",
+        )
+        result["applied"] = True
+        self.async_set_updated_data(self.data)
+        self._save_soon()
+        return result
 
     async def _refresh_evcc_sessions(self, _now=None) -> None:
         """evccs Ladelogbuch neu holen und je Fahrzeug aufsummieren (siehe
@@ -1926,7 +2094,10 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         anders als _refresh_evcc_sessions() fuers periodische Aggregat in
         self._evcc_session_sums."""
         if self._evcc_client is None:
-            return []
+            # Ohne evcc (Methode generisch) gibt es kein Ladelogbuch: die eigenen
+            # Heim-Sessions in evccs Form liefern, sonst fehlt das Heimladen in
+            # "Laden & Kosten" (Issue #127).
+            return home_sessions_as_evcc_sessions(self.data.get("home_sessions"))
         return await self._evcc_client.async_get_sessions()
 
     def evcc_live_attrs(self) -> dict:
@@ -2598,6 +2769,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         except (ValueError, TypeError):
             return
         self._update_vehicle_discharge(self._soc)
+        self._record_soc_sample(self._soc, dt_util.utcnow().timestamp())
         self._maybe_correct_last_trip_end_soc(self._soc, dt_util.utcnow().timestamp())
         self._maybe_mark_vollladung_erreicht(self._soc, dt_util.utcnow().timestamp())
         self.hass.async_create_task(self._run_detection(fresh=True))
@@ -2831,6 +3003,18 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         await self._urlaub_benachrichtigen(changes)
         return payload
 
+    def _record_soc_sample(self, soc: float, ts: float) -> None:
+        """Merkt sich den SoC-Verlauf (nur Wertaenderungen, begrenzt auf
+        SOC_HISTORY_MAX_ENTRIES) fuer engine.trip_start_soc() -- der Start-SoC einer
+        Fahrt ist der SoC VOR dem Fahrtbeginn, nicht der bei der Erkennung
+        (Issue #135). Persistiert, damit ein Neustart ihn nicht verliert."""
+        history = list(self.data.get("soc_history") or [])
+        if history and history[-1][1] == soc:
+            return
+        history.append([ts, soc])
+        self.data["soc_history"] = history[-SOC_HISTORY_MAX_ENTRIES:]
+        self._save_soon()
+
     def _maybe_correct_last_trip_end_soc(self, new_soc: float, ts: float) -> None:
         """Prueft bei JEDEM neuen SoC-Messwert, ob er die zuletzt
         abgeschlossene Fahrt nachtraeglich korrigieren sollte (siehe
@@ -2957,6 +3141,10 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
             else:
                 self._home_tick_acc = None
         elif was_home and not self._home:
+            # Start der Session fuer den generischen Record unten (Issue #127):
+            # Startzeit und SoC beim Start, bevor beide zurueckgesetzt werden.
+            generic_start_ts = self._home_session_start_ts
+            generic_start_soc = self._capacity_anchor_soc
             self._home_session_start_ts = None
             sample = self._calibrator.end(self._soc, self._wallbox_energy)
             if sample is not None:
@@ -3037,6 +3225,14 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
                         "solar_pct": round(100.0 * acc["solar_kwh"] / total_kwh, 1),
                         "kosten": round(acc["kosten"], 2),
                     }
+                    # Start und SoC (Issue #127): nur, wenn die Session in dieser
+                    # Laufzeit begann (nach einem Neustart sind beide unbekannt).
+                    now_ts = session_rec["ts"]
+                    if generic_start_ts is not None and 0 < now_ts - generic_start_ts <= 48 * 3600:
+                        session_rec["start_ts"] = round(generic_start_ts, 1)
+                    if generic_start_soc is not None and self._soc is not None and self._soc >= generic_start_soc:
+                        session_rec["soc_start"] = round(generic_start_soc, 1)
+                        session_rec["soc_end"] = round(self._soc, 1)
                     self.hass.async_create_task(self._record_home_session(session_rec))
 
     def _process_home_tick(self) -> None:
@@ -4151,7 +4347,11 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
                 last_trip_end_ort(self.data.get("fahrten"), self.data.get("pending_trips")) or self._person_zone
             )
             self.data["trip_start_zone"] = self._trip_start_zone
-            self._trip_start_soc = self._soc
+            self._trip_start_soc = trip_start_soc(
+                self.data.get("soc_history"), dt_util.utcnow().timestamp(), self._soc,
+                self.data.get("last_trip_end_ts"), self.data.get("last_trip_end_soc"),
+                TRIP_START_SOC_LOOKBACK_S,
+            )
             self.data["trip_start_soc"] = self._trip_start_soc
             self._trip_start_temp = self._outside_temp
             self.data["trip_start_temp"] = self._trip_start_temp
@@ -4895,17 +5095,17 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         neu importierter Fahrten zurueck."""
         return await self._transfer.import_fahrtenbuch(trips)
 
-    async def async_export_fahrtenbuch(self) -> str:
+    async def async_export_fahrtenbuch(self) -> dict:
         """Exportiert das gesamte Fahrtenbuch als CSV nach www/ (siehe
         DataTransfer.export_fahrtenbuch())."""
         return await self._transfer.export_fahrtenbuch()
 
-    async def async_export_event_log(self) -> str:
+    async def async_export_event_log(self) -> dict:
         """Exportiert das Ereignisprotokoll als Text nach www/ (siehe
         DataTransfer.export_event_log())."""
         return await self._transfer.export_event_log()
 
-    async def async_export_backup(self) -> str:
+    async def async_export_backup(self) -> dict:
         """Exportiert den kompletten persistenten Zustand als JSON nach www/
         (siehe DataTransfer.export_backup())."""
         return await self._transfer.export_backup()
@@ -6458,7 +6658,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         wuerde beim naechsten Flow-Speichern wieder verschwinden.
         `enabled=None` entfernt den Key wieder (zurueck auf
         DEFAULT_WEEKLY_FULL_CHARGE_ENABLED). async_update_entry() loest
-        ueber den bestehenden Update-Listener automatisch einen Reload aus,
+        (mit dem direkt folgenden async_schedule_reload()) einen Reload aus,
         der die evcc-Modus-/SoC-Ziele neu bewertet -- kein manueller
         _async_apply_evcc_mode_control()-Aufruf hier noetig."""
         new_data = dict(self.entry.data)
@@ -6478,6 +6678,13 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         # sonst bei jedem Umschalten verloren.
         await self._save()
         self.hass.config_entries.async_update_entry(self.entry, data=new_data)
+        self._schedule_entry_reload()
+
+    def _schedule_entry_reload(self) -> None:
+        """Neuladen nach einer Aenderung von entry.data anstossen (es gibt keinen Update-Listener mehr, HA warnt
+        davor). Nur fuer einen geladenen Eintrag."""
+        if self.entry.state is ConfigEntryState.LOADED:
+            self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
 
     async def async_set_evcc_mode_control_target_soc_max(self, target_soc_max: Optional[int]) -> None:
         """Schreibt CONF_EVCC_MODE_CONTROL_TARGET_SOC_MAX direkt in
@@ -6488,8 +6695,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         buffer_km() -- der Options-Flow zeigt so nie einen veralteten Wert.
         `target_soc_max=None` entfernt den Key wieder (zurueck auf
         DEFAULT_EVCC_MODE_CONTROL_TARGET_SOC_MAX). async_update_entry()
-        loest ueber den bestehenden Update-Listener automatisch einen
-        Reload aus, der die evcc-Modus-/SoC-Ziele neu bewertet."""
+        loest einen Reload aus (async_schedule_reload() direkt dahinter), der die evcc-Modus-/SoC-Ziele neu bewertet."""
         new_data = dict(self.entry.data)
         if target_soc_max is None:
             new_data.pop(CONF_EVCC_MODE_CONTROL_TARGET_SOC_MAX, None)
@@ -6501,6 +6707,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         )
         await self._save()
         self.hass.config_entries.async_update_entry(self.entry, data=new_data)
+        self._schedule_entry_reload()
 
     async def async_set_evcc_realtime_override_min_solar_share(self, min_solar_share: Optional[float]) -> None:
         """Schreibt CONF_EVCC_REALTIME_OVERRIDE_MIN_SOLAR_SHARE direkt in
@@ -6521,6 +6728,7 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         )
         await self._save()
         self.hass.config_entries.async_update_entry(self.entry, data=new_data)
+        self._schedule_entry_reload()
 
     def usage_profile_tomorrow(self) -> Optional[dict]:
         """Wochentags-Bedarf (siehe _effective_vehicle_usage_profile()) fuer

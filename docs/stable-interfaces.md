@@ -40,6 +40,7 @@ Domain `ev_assistant`. A trailing `?` marks an optional field, all others are re
 | `log_trip` | `start_ort`, `end_ort`, `start_ts?` | stable |
 | `mark_maintenance_done` | `wartung_id`, `km?`, `datum?` | stable |
 | `rebuild_departure_profile` | `home_ort?` | stable |
+| `reconcile_home_sessions` | `apply?` | stable |
 | `reset_lifetime_kpis` | `home_kwh_since_setup?`, `home_cost_since_setup?`, `km_driven?` | stable |
 | `restore_backup` | `backup_data` | stable |
 | `set_evcc_charge_plan` | `target_soc`, `target_time` | stable |
@@ -215,11 +216,13 @@ Stored in the config entry (`data`/`options`). Existing installations keep worki
 
 ## WebSocket commands
 
-Every command takes `config_entry_id`. They are the interface of the panel and the Glow card.
+Every command takes `config_entry_id`, except `ev_assistant/settings_get` and `ev_assistant/settings_set` (instance-wide settings: the Glow card as dashboard card; `settings_set` is for administrators). They are the interface of the panel and the Glow card.
 
 - `ev_assistant/charges`
 - `ev_assistant/evcc_sessions`
 - `ev_assistant/event_log`
+- `ev_assistant/settings_get`
+- `ev_assistant/settings_set`
 - `ev_assistant/trips`
 - `ev_assistant/urlaub`
 

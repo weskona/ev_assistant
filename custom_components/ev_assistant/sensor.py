@@ -96,6 +96,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     ])
 
 
+# Felder, die Orte verraten: nicht in Attribute (lesbar fuer jeden HA-Benutzer, vom Recorder gespeichert)
+_PRIVATE_RECORD_KEYS = frozenset({"anbieter", "start_ort", "end_ort"})
+
+
 class PendingEstimateSensor(EvAssistantEntity, SensorEntity):
     # Die Liste der offenen Eintraege waechst, solange nichts bestaetigt wird,
     # und sprengt die 16-KB-Grenze der Recorder-Attribute (dann verwirft der
@@ -158,7 +162,9 @@ class LastCostSensor(EvAssistantEntity, SensorEntity):
         # sortierte Liste stattdessen ueber das WS-Kommando
         # ev_assistant/charges (siehe websocket_api.py).
         rec = latest_charge(self.coordinator.data.get("history") or [])
-        return dict(rec) if rec else {}
+        # Attribute kann jeder HA-Benutzer lesen und der Recorder speichert sie: Anbieter
+        # (Ladeort) bleibt im Datensatz, steht aber nicht hier (Panel: WS ev_assistant/charges)
+        return {k: v for k, v in rec.items() if k not in _PRIVATE_RECORD_KEYS} if rec else {}
 
 
 class LastKwhSensor(EvAssistantEntity, SensorEntity):
@@ -608,7 +614,10 @@ class HomeKwhSensor(EvAssistantEntity, SensorEntity):
 
     _attr_translation_key = "home_kwh"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
-    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    # TOTAL statt TOTAL_INCREASING (Issue #126): der Abgleich mit evccs Log kann
+    # den Wert per Gegenbuchung senken (Session geaendert/verkleinert); der
+    # Recorder wuerde ein Absinken bei TOTAL_INCREASING als Zaehler-Reset werten.
+    _attr_state_class = SensorStateClass.TOTAL
     _attr_icon = "mdi:home-lightning-bolt"
 
     def __init__(self, coordinator, entry):
@@ -786,7 +795,8 @@ class LastTripSensor(EvAssistantEntity, SensorEntity):
         # start_ts sortierte Liste stattdessen ueber das WS-Kommando
         # ev_assistant/trips (siehe websocket_api.py).
         fahrten = self.coordinator.data.get("fahrten") or []
-        return dict(fahrten[0]) if fahrten else {}
+        # Start-/Zielort stehen nicht in den Attributen (siehe LastCostSensor)
+        return {k: v for k, v in fahrten[0].items() if k not in _PRIVATE_RECORD_KEYS} if fahrten else {}
 
 
 class TripCountSensor(EvAssistantEntity, SensorEntity):

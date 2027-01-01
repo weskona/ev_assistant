@@ -23,7 +23,7 @@ import re
 import unicodedata
 from calendar import monthrange
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 
@@ -2376,7 +2376,9 @@ def plug_departure_stats(
       ab `p10_min_n` Nicht-Ausreissern das 10. Perzentil (Nearest-Rank).
     - konfidenz: Anteil ALLER gueltigen Messungen innerhalb von min_dev_min um
       ihren Median.
-    - frueh_roh: fruehester GUELTIGER Wert INKLUSIVE Ausreisser, ab
+    - frueh_roh: fruehester GUELTIGER Wert INKLUSIVE Ausreisser (ab `p10_min_n`
+      Messungen ohne die fruehesten 10 %, soweit diese fruehe Ausreisser sind --
+      ein einzelner Ausreisser setzt dann nicht die Frist, Issue #138), ab
       `min_samples` gueltigen Messungen gesetzt -- auch bei "uneinheitlich", wo
       der fruehe Rand am meisten zaehlt (`frueh` blendet Ausreisser aus: bei
       5 x 07:00 + 3 x 05:30 stuende `frueh` sonst bei 07:00, obwohl das Auto
@@ -2420,7 +2422,18 @@ def plug_departure_stats(
     if n < min_samples:
         result["status"] = "nicht_belastbar"
         return result
-    result["frueh_roh_min"] = min(values)
+    # Ab p10_min_n Messungen bleiben die fruehesten 10 % der Messungen aussen vor,
+    # soweit es FRUEHE AUSREISSER sind (Issue #138: ein einziger Ausreisser um
+    # 00:06 unter 11 Messungen setzte die Frist, 9 Stunden vor allen anderen).
+    # Mehrere fruehe Tage (mehr als 10 %) zaehlen weiter.
+    ordered_all = sorted(values)
+    skip = 0
+    if n >= p10_min_n:
+        skip = min(
+            n // 10,
+            sum(1 for v in values if abs(v - median) > threshold and v < median),
+        )
+    result["frueh_roh_min"] = ordered_all[skip]
     result["frueh_roh"] = _fmt_minutes(result["frueh_roh_min"])
     if result["konfidenz"] < consistency_min or result["n_ausreisser"] / n > max_outlier_share:
         result["status"] = "uneinheitlich"
@@ -3252,6 +3265,54 @@ def trip_end_soc_correction(
     return new_soc
 
 
+def trip_start_soc(
+    history: list,
+    now_ts: float,
+    current_soc: Optional[float],
+    last_trip_end_ts: Optional[float],
+    last_trip_end_soc: Optional[float],
+    lookback_s: float,
+) -> Optional[float]:
+    """SoC, mit dem eine soeben erkannte Fahrt beginnt (Issue #135).
+
+    Der Fahrtdetektor erkennt eine Fahrt erst mit der ersten Aenderung des
+    Kilometerstands. Bei Sensoren mit gebuendelten Meldungen (ganze Prozent,
+    ~15 Minuten, SoC wenige ms VOR dem Kilometerstand) enthaelt der aktuelle SoC
+    dann schon das erste Stueck der Fahrt -- eine kurze Fahrt begann und endete
+    mit demselben Wert (0 kWh). Gesucht ist der SoC VOR der Fahrt:
+
+    - Referenz ist der End-SoC der vorigen Fahrt (nach evtl. Korrektur), sonst der
+      aelteste bekannte Wert im `history`.
+    - `history`: Liste von (Zeit, SoC) in zeitlicher Reihenfolge; nur Eintraege
+      nach dem Ende der vorigen Fahrt zaehlen.
+    - Ein ANSTIEG im Stand ist Laden: die Referenz springt auf den neuen Wert.
+    - Ein Rueckgang im Stand zaehlt zur neuen Fahrt (Vorkonditionierung, erstes
+      Stueck der Fahrt), solange er juenger als `lookback_s` ist; ein aelterer ist
+      Standby-Verlust und verschiebt die Referenz nach unten.
+    - Liegt der aktuelle SoC ueber der Referenz (zwischenzeitlich geladen),
+      gilt der aktuelle SoC.
+
+    Ohne jede Information der aktuelle SoC (bisheriges Verhalten)."""
+    cutoff = now_ts - lookback_s
+    ref = last_trip_end_soc
+    for entry in history or []:
+        try:
+            ts, soc = float(entry[0]), float(entry[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if last_trip_end_ts is not None and ts <= last_trip_end_ts:
+            continue
+        if ts > now_ts:
+            continue
+        if ref is None or soc > ref or ts <= cutoff:
+            ref = soc
+    if ref is None:
+        return current_soc
+    if current_soc is not None and current_soc > ref:
+        return current_soc
+    return ref
+
+
 def battery_capacity_samples(history: list, min_soc_delta: float = 20.0) -> list[dict]:
     """Leitet aus abgeschlossenen Fremdladungen (coordinator.py "history")
     mit ausreichend grossem SoC-Hub eine implizite Akku-Gesamtkapazitaet ab:
@@ -3799,6 +3860,269 @@ def accumulate_new_sessions(
         cost[vehicle] = cost.get(vehicle, 0.0) + price
         wm[vehicle] = created
     return wm, kwh, cost
+
+
+SESSION_LEDGER_MAX_ENTRIES = 3000
+
+
+def _session_ledger_key(session: dict, created: float) -> str:
+    """Schluessel einer evcc-Session im Session-Verzeichnis: evccs ID PLUS
+    "created" (die ID beginnt nach einem DB-Reset von vorn)."""
+    sid = session.get("id")
+    sid_text = "" if isinstance(sid, bool) or sid is None else str(sid)
+    return f"{sid_text}@{int(round(created))}"
+
+
+def accumulate_sessions_ledger(
+    sessions: list,
+    watermarks: dict,
+    kwh_acc: dict,
+    cost_acc: dict,
+    ledger: dict,
+    seed: bool = False,
+) -> dict:
+    """Wie accumulate_new_sessions(), aber mit einem persistenten Session-
+    Verzeichnis statt nur einem Wasserzeichen (Issue #126). Je beendeter evcc-
+    Session MIT Fahrzeug steht im Verzeichnis, was bisher fuer sie gebucht
+    wurde: `{schluessel: [fahrzeug, kwh, kosten, created]}`, Schluessel =
+    evcc-ID plus created (siehe _session_ledger_key()).
+
+    - Neue Session (nicht im Verzeichnis): wird voll gebucht, AUCH wenn sie
+      aelter ist als das Wasserzeichen -- z. B. eine in evcc erst nachtraeglich
+      dem Fahrzeug zugeordnete Session (vorher fiel sie dauerhaft durch).
+    - Bekannte Session mit geaenderter Energie/Kosten: nur die Differenz wird
+      nachgebucht (vorher blieb ein Zwischenwert festgeschrieben). Aendert sich
+      das Fahrzeug, wandert der gebuchte Betrag vom alten zum neuen.
+    - Verschwindet eine Session aus evccs Log (rollierendes Fenster, DB-Reset),
+      bleibt ihre gebuchte Energie in der Laufsumme; ihr Verzeichniseintrag
+      bleibt ebenfalls (sonst wuerde sie bei einem kurzzeitig gekuerzten Log
+      doppelt gezaehlt). Nur ueber SESSION_LEDGER_MAX_ENTRIES hinaus fallen die
+      aeltesten Eintraege weg.
+    - `seed=True` (einmalige Migration von Bestandsinstallationen): Sessions mit
+      Fahrzeug, deren created nicht ueber dem Wasserzeichen liegt, gelten als
+      schon gezaehlt und kommen mit ihren aktuellen Werten ins Verzeichnis,
+      ohne gebucht zu werden. Fruehere Fehlbuchungen lassen sich so nicht
+      rekonstruieren.
+    - Das Wasserzeichen (neuestes created je Fahrzeug) bleibt erhalten, es dient
+      nur noch open_session_sums() fuer die laufende Session.
+
+    Rein funktional. Rueckgabe: {"watermarks", "kwh", "cost", "ledger",
+    "nachgebucht": Zahl der rueckwirkend gebuchten/aktualisierten Sessions,
+    "nachgebucht_kwh", "nachgebucht_kosten"} -- die letzten drei nur fuer das
+    Ereignisprotokoll (normale neue Sessions zaehlen nicht dazu); dazu
+    "nachgebucht_posten": [(fahrzeug, created, d_kwh, d_kosten)] je rueckwirkend
+    gebuchter Differenz (Grundlage der periodengerechten Zuordnung, siehe
+    shift_period_baselines_for_retro())."""
+    wm = dict(watermarks)
+    kwh = dict(kwh_acc)
+    cost = dict(cost_acc)
+    book = {key: list(entry) for key, entry in (ledger or {}).items() if isinstance(entry, (list, tuple)) and len(entry) == 4}
+    old_wm = dict(wm)
+    retro_count = 0
+    retro_kwh = 0.0
+    retro_cost = 0.0
+    retro_items: list = []
+    items = []
+    for session in sessions or []:
+        if not isinstance(session, dict):
+            continue
+        vehicle = session.get("vehicle")
+        if not vehicle:
+            continue
+        created = parse_evcc_timestamp(session.get("created"))
+        finished = parse_evcc_timestamp(session.get("finished"))
+        if created is None or finished is None or finished <= 0:
+            continue
+        items.append(
+            (created, vehicle, _session_ledger_key(session, created),
+             _session_number(session, "chargedEnergy"), _session_number(session, "price"))
+        )
+    for created, vehicle, key, energy, price in sorted(items, key=lambda x: x[0]):
+        entry = book.get(key)
+        if entry is None:
+            if seed and created <= old_wm.get(vehicle, float("-inf")):
+                book[key] = [vehicle, energy, price, created]   # schon frueher gezaehlt, nicht buchen
+            else:
+                kwh[vehicle] = kwh.get(vehicle, 0.0) + energy
+                cost[vehicle] = cost.get(vehicle, 0.0) + price
+                book[key] = [vehicle, energy, price, created]
+                if created <= old_wm.get(vehicle, float("-inf")):
+                    retro_count += 1
+                    retro_kwh += energy
+                    retro_cost += price
+                    retro_items.append((vehicle, created, energy, price))
+        else:
+            old_vehicle, old_energy, old_price = entry[0], float(entry[1]), float(entry[2])
+            if old_vehicle == vehicle and abs(energy - old_energy) < 1e-6 and abs(price - old_price) < 1e-6:
+                continue
+            if old_vehicle != vehicle:
+                retro_items.append((old_vehicle, created, -old_energy, -old_price))
+                retro_items.append((vehicle, created, energy, price))
+                kwh[old_vehicle] = max(0.0, kwh.get(old_vehicle, 0.0) - old_energy)
+                cost[old_vehicle] = max(0.0, cost.get(old_vehicle, 0.0) - old_price)
+                kwh[vehicle] = kwh.get(vehicle, 0.0) + energy
+                cost[vehicle] = cost.get(vehicle, 0.0) + price
+            else:
+                retro_items.append((vehicle, created, energy - old_energy, price - old_price))
+                kwh[vehicle] = max(0.0, kwh.get(vehicle, 0.0) + energy - old_energy)
+                cost[vehicle] = max(0.0, cost.get(vehicle, 0.0) + price - old_price)
+            book[key] = [vehicle, energy, price, created]
+            retro_count += 1
+            retro_kwh += energy - old_energy if old_vehicle == vehicle else energy
+            retro_cost += price - old_price if old_vehicle == vehicle else price
+        if created > wm.get(vehicle, float("-inf")):
+            wm[vehicle] = created
+    if len(book) > SESSION_LEDGER_MAX_ENTRIES:
+        keep = sorted(book.items(), key=lambda kv: kv[1][3], reverse=True)[:SESSION_LEDGER_MAX_ENTRIES]
+        book = dict(keep)
+    return {
+        "watermarks": wm, "kwh": kwh, "cost": cost, "ledger": book,
+        "nachgebucht": retro_count, "nachgebucht_kwh": round(retro_kwh, 3), "nachgebucht_kosten": round(retro_cost, 3),
+        "nachgebucht_posten": retro_items,
+    }
+
+
+def home_sessions_as_evcc_sessions(records: list) -> list:
+    """Macht die eigenen Heim-Ladesessions ("home_sessions", Methode generisch,
+    ohne evcc) fuer das Panel lesbar: dieselbe Form wie evccs Ladelogbuch
+    (created/finished/chargedEnergy/solarPercentage/price), damit "Laden &
+    Kosten" sie wie evcc-Sessions anzeigt und in Energie, Kosten, Ø Preis und
+    Heim PV/Netz mitrechnet (Issue #127). "ts" ist der Zeitpunkt des Eintrags
+    (Ende bzw. letzter Zwischenstand). Neuere Eintraege tragen zusaetzlich
+    "start_ts", "soc_start" und "soc_end": daraus werden Beginn (created), Dauer
+    und SoC-Hub; aeltere Eintraege kennen nur das Ende, das Panel zeigt dann
+    weder Dauer noch SoC. Offene Sessions bekommen kein "finished".
+    Neueste zuerst, wie die Eingabe; Eintraege ohne gueltigen Zeitstempel
+    oder ohne Energie werden ausgelassen."""
+    result = []
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        ts = rec.get("ts")
+        kwh = rec.get("kwh")
+        if not isinstance(ts, (int, float)) or isinstance(ts, bool) or ts <= 0:
+            continue
+        if not isinstance(kwh, (int, float)) or isinstance(kwh, bool) or kwh <= 0:
+            continue
+        iso = datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+        start = rec.get("start_ts")
+        if isinstance(start, (int, float)) and not isinstance(start, bool) and 0 < start < ts:
+            created = datetime.fromtimestamp(start, tz=timezone.utc).isoformat()
+        else:
+            created = iso
+        session = {"id": f"home-{int(ts)}", "created": created, "vehicle": "", "chargedEnergy": float(kwh)}
+        if not rec.get("offen"):
+            session["finished"] = iso
+        for src, dst in (("soc_start", "socStart"), ("soc_end", "socEnd")):
+            value = rec.get(src)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                session[dst] = float(value)
+        if isinstance(rec.get("solar_pct"), (int, float)):
+            session["solarPercentage"] = float(rec["solar_pct"])
+        if isinstance(rec.get("kosten"), (int, float)):
+            session["price"] = float(rec["kosten"])
+        result.append(session)
+    return result
+
+
+def plan_home_period_catchup(sessions: list, vehicle: str, period_starts: dict, period_values: dict) -> list:
+    """Periodengerechter Teil des Abgleichs (Issue #126): je laufender Periode
+    (Tag/Woche/Monat/Jahr) die Mindest-Menge, die ihr Wert noch zu niedrig ist.
+
+    Eine beendete evcc-Session, die in der Periode BEGONNEN hat (`created` ab
+    Periodenbeginn), wird nach ihrem Ende gebucht und muss damit im Periodenwert
+    stecken -- der Periodenwert kann also nie unter der Summe dieser Sessions
+    liegen. Liegt er darunter, fehlt mindestens der Unterschied (z. B. weil die
+    Session erst nachtraeglich zugeordnet wurde oder weil ein frueherer Abgleich
+    die Korrektur aus allen Perioden herausgerechnet hat). Nur eine
+    UNTERGRENZE: was nicht eindeutig einer Periode zuzuordnen ist, bleibt
+    unberuehrt.
+
+    `period_starts`: Periodenname -> Beginn als Unix-Zeit. `period_values`:
+    Periodenname -> {"kwh": aktueller Periodenwert, "kosten": ...}; eine Periode
+    ohne Wert (kein/veralteter Eintrag) wird ausgelassen. Rueckgabe je Periode
+    {"periode", "sessions", "log_kwh", "log_kosten", "wert_kwh", "wert_kosten",
+    "differenz_kwh", "differenz_kosten"} (Differenzen >= 0), in Reihenfolge von
+    `period_starts`."""
+    result = []
+    for name, start in period_starts.items():
+        value = period_values.get(name)
+        if value is None:
+            continue
+        count, kwh, cost = 0, 0.0, 0.0
+        for session in sessions or []:
+            if not isinstance(session, dict) or session.get("vehicle") != vehicle:
+                continue
+            created = parse_evcc_timestamp(session.get("created"))
+            finished = parse_evcc_timestamp(session.get("finished"))
+            if created is None or finished is None or finished <= 0 or created < start:
+                continue
+            count += 1
+            kwh += _session_number(session, "chargedEnergy")
+            cost += _session_number(session, "price")
+        result.append({
+            "periode": name, "sessions": count,
+            "log_kwh": round(kwh, 2), "log_kosten": round(cost, 2),
+            "wert_kwh": round(value["kwh"], 2), "wert_kosten": round(value["kosten"], 2),
+            "differenz_kwh": round(max(0.0, kwh - value["kwh"]), 2),
+            "differenz_kosten": round(max(0.0, cost - value["kosten"]), 2),
+        })
+    return result
+
+
+HOME_RECONCILE_MIN_KWH = 0.05
+
+
+def plan_home_sessions_reconciliation(sessions: list, kwh_acc: dict, cost_acc: dict) -> list:
+    """Vorschau der Reconciliation der Heimladen-Laufsummen (Issue #126, siehe
+    coordinator.py::async_reconcile_home_sessions()): je Fahrzeug die Summe
+    ALLER in evccs Log sichtbaren beendeten Sessions mit diesem Fahrzeug gegen
+    die persistierte Laufsumme. Liegt die Laufsumme darunter, fehlt dort Energie
+    (z. B. eine nachtraeglich zugeordnete oder spaeter gewachsene Session, die vor
+    dem Session-Verzeichnis nicht gebucht wurde). Eine Laufsumme ueber der
+    Log-Summe ist normal (Sessions, die aus evccs Log verschwunden sind, bleiben
+    gezaehlt) und wird NIE gesenkt.
+
+    Es ist deshalb eine MINDEST-Korrektur: Fehlte zugleich eine inzwischen aus
+    dem Log verschwundene Session, wird sie nicht erkannt. Rueckgabe je Fahrzeug
+    {"fahrzeug", "sessions", "aelteste" (ISO-Datum der aeltesten sichtbaren
+    Session), "gebucht_kwh", "gebucht_kosten", "log_kwh", "log_kosten",
+    "differenz_kwh", "differenz_kosten" (beide >= 0), "korrigierbar"}; sortiert
+    nach Fahrzeug. "korrigierbar": die Energiedifferenz liegt ueber
+    HOME_RECONCILE_MIN_KWH."""
+    per: dict = {}
+    for session in sessions or []:
+        if not isinstance(session, dict):
+            continue
+        vehicle = session.get("vehicle")
+        if not vehicle:
+            continue
+        created = parse_evcc_timestamp(session.get("created"))
+        finished = parse_evcc_timestamp(session.get("finished"))
+        if created is None or finished is None or finished <= 0:
+            continue
+        entry = per.setdefault(vehicle, {"sessions": 0, "kwh": 0.0, "cost": 0.0, "oldest": created})
+        entry["sessions"] += 1
+        entry["kwh"] += _session_number(session, "chargedEnergy")
+        entry["cost"] += _session_number(session, "price")
+        entry["oldest"] = min(entry["oldest"], created)
+    result = []
+    for vehicle in sorted(per):
+        entry = per[vehicle]
+        booked_kwh = float((kwh_acc or {}).get(vehicle, 0.0) or 0.0)
+        booked_cost = float((cost_acc or {}).get(vehicle, 0.0) or 0.0)
+        diff_kwh = max(0.0, entry["kwh"] - booked_kwh)
+        diff_cost = max(0.0, entry["cost"] - booked_cost)
+        result.append({
+            "fahrzeug": vehicle,
+            "sessions": entry["sessions"],
+            "aelteste": datetime.fromtimestamp(entry["oldest"], tz=timezone.utc).date().isoformat(),
+            "gebucht_kwh": round(booked_kwh, 2), "gebucht_kosten": round(booked_cost, 2),
+            "log_kwh": round(entry["kwh"], 2), "log_kosten": round(entry["cost"], 2),
+            "differenz_kwh": round(diff_kwh, 2), "differenz_kosten": round(diff_cost, 2),
+            "korrigierbar": diff_kwh > HOME_RECONCILE_MIN_KWH,
+        })
+    return result
 
 
 def open_session_sums(sessions: list, watermarks: dict) -> dict:
@@ -4884,3 +5208,29 @@ def wh_to_kwh(value) -> Optional[float]:
     Gleiche Gueltigkeitspruefung wie watt_to_kw(), aber ohne Begrenzung
     nach unten (siehe coordinator.py::_set_home())."""
     return _scale_down_1000(value)
+
+
+def shift_period_baselines_for_retro(
+    periods: dict, period_keys: dict, period_starts: dict, items: list, vehicle: str, field: str, index: int
+) -> dict:
+    """Periodengerechte Zuordnung rueckwirkend gebuchter Sessions (Issue #126):
+    Der Periodenwert ist Gesamtstand minus Baseline. Eine Nachbuchung erhoeht
+    den Gesamtstand und damit jede laufende Periode. Gehoert die Session aber
+    in eine fruehere Periode (`created` vor dem Periodenbeginn), wird die
+    Baseline dieser Periode um dieselbe Differenz verschoben, sodass der
+    Periodenwert unveraendert bleibt. Sessions, die in der Periode begonnen
+    haben, erhoehen ihn wie bisher. `items`: Posten aus
+    accumulate_sessions_ledger()["nachgebucht_posten"]; `index` 2 = kWh,
+    3 = Kosten; `field` "kwh"/"cost". Nur Perioden mit aktuellem Schluessel;
+    eine veraltete Baseline setzt der Rollover ohnehin neu. Rein funktional."""
+    result = {}
+    for name, entry in (periods or {}).items():
+        if isinstance(entry, dict) and entry.get("key") == (period_keys or {}).get(name) and name in period_starts:
+            shift = sum(
+                float(item[index]) for item in items or []
+                if item[0] == vehicle and item[1] < period_starts[name]
+            )
+            if shift:
+                entry = {**entry, field: round(max(0.0, float(entry.get(field, 0.0)) + shift), 4)}
+        result[name] = entry
+    return result

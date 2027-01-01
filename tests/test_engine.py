@@ -2395,7 +2395,7 @@ def test_is_plausible_trip_consumption_grenzwerte_inklusiv():
 
 # ----- trip_end_soc_correction: nachtraegliche Fahrtende-Korrektur --------
 # Schwelle (max_delta) und Fenster (window_s) wie in const.py kalibriert:
-# 1.5 Prozentpunkte, 24h -- siehe dortigen Kommentar fuer die Herleitung
+# 1.5 Prozentpunkte, 24h (seit 1.1.3-beta.5: 45 min) -- siehe dortigen Kommentar fuer die Herleitung
 # aus echten Produktionsdaten (Groesse, nicht Dauer, unterscheidet
 # Nachzuegler von echten Ereignissen).
 
@@ -6161,3 +6161,33 @@ def test_entschaerfen_toleranz_loest_die_haltezeit():
         toleranz_kwh=0.25,
     )
     assert (r["modus"], r["halt"]) == ("now", "sofort_zu_langsam")
+
+
+# ----- Einzelner frueher Ausreisser setzt nicht die Frist (Issue #138) --------
+
+_DEP_TAG = dict(_DEP, window_start_min=0, window_end_min=1440)
+
+
+def test_issue_138_sonntag_00_06_unter_elf_messungen():
+    times = ["09:39", "11:23", "10:13", "13:28", "00:06", "09:39", "13:33", "13:51", "11:16", "13:40", "10:33"]
+    stats = plug_departure_stats(_dep_entries(times), **_DEP_TAG)
+    assert stats["n_gueltig"] == 11 and stats["n_ausreisser_frueh"] == 1
+    assert stats["frueh_roh"] == "09:39"  # nicht 00:06
+    assert stats["status"] == "uneinheitlich"
+
+
+def test_zwei_fruehe_tage_unter_elf_zaehlen_weiter():
+    times = ["07:00"] * 9 + ["05:30", "05:35"]
+    stats = plug_departure_stats(_dep_entries(times), **_DEP)
+    assert stats["frueh_roh"] == "05:35"  # nur ein Wert (10 % von 11) bleibt aussen vor
+
+
+def test_ausreisser_unter_zehn_messungen_bleibt_massgeblich():
+    stats = plug_departure_stats(_dep_entries(["07:00"] * 8 + ["05:30"]), **_DEP)
+    assert stats["n_gueltig"] == 9 and stats["frueh_roh"] == "05:30"
+
+
+def test_streuung_ohne_ausreisser_wird_nicht_verschoben():
+    times = ["07:00", "07:05", "07:10", "07:15", "07:20", "07:25", "07:30", "07:35", "07:40", "07:45", "07:50"]
+    stats = plug_departure_stats(_dep_entries(times), **_DEP)
+    assert stats["n_ausreisser"] == 0 and stats["frueh_roh"] == "07:00"

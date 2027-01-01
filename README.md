@@ -19,7 +19,7 @@ A comprehensive **EV monitoring integration for Home Assistant**. EV Assistant c
 
 ## Screenshots
 
-The Glow panel with demo data (screenshots from the [Glow card](https://github.com/deepblue120/glow-dashboard) project):
+The Glow panel with demo data (screenshots of the [Glow card](docs/glow-card/CHANGELOG.md) by deepblue120):
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/weskona/ev_assistant/main/docs/screenshots/overview-en.png" alt="Overview tab of the Glow panel" width="100%">
@@ -57,7 +57,7 @@ EV Assistant is **stable from version 1.0**. Within 1.x the following interfaces
 - the **config-flow and options keys** (existing installations keep working without reconfiguration),
 - the **WebSocket commands** `ev_assistant/*` and the `api_version` of the panel configuration (the contract with the Glow card).
 
-What can still change: the numbers behind the automatic control (thresholds, estimates and recommendations are tuned from real-world feedback), new sensors, attributes and services are added (additive, not breaking), and the panel — it is the card of [glow-dashboard](https://github.com/deepblue120/glow-dashboard), a separate project that is synchronized into this repository.
+What can still change: the numbers behind the automatic control (thresholds, estimates and recommendations are tuned from real-world feedback), new sensors, attributes and services are added (additive, not breaking), and the panel — the Glow card, written by [deepblue120](https://github.com/deepblue120), which has lived in this repository since 1.1.3 and is maintained here by both of us (earlier history: [glow-dashboard](https://github.com/deepblue120/glow-dashboard)).
 
 It was developed primarily against **one real setup**: a Stellantis-based vehicle (SoC via the manufacturer's cloud integration), one evcc version, one wallbox. Reports from other setups have since shaped several fixes — e.g. a VW ID.3 with a different SoC source and a go-e wallbox — but that is still a narrow slice of the "any vehicle, any evcc version, any wallbox" space this integration aims to cover. Feedback from different vehicles, SoC reporting behavior, evcc versions, and wallboxes is genuinely wanted, not just tolerated.
 
@@ -79,7 +79,8 @@ A few known limitations, stated plainly:
 - **Cost comparison** — compares total EV spend against an equivalent combustion car, with automatic or live fuel-price lookup.
 - **Automatic evcc mode/SoC control** — optionally steers evcc's charge mode from your own usage profile, including a real-time PV-surplus override, an economic cap on grid top-ups, and home-battery priority.
 - **Trip import** — bulk-import historical trips from another trip-log app/export.
-- **Sidebar panel** — the sidebar entry "EV Assistant" shows the [Glow card](https://github.com/deepblue120/glow-dashboard), kept in sync from its own repository; no Lovelace setup needed. The interface is available in English and German and the font is bundled with the card (no request to Google Fonts). Since 0.99.76 it is the only panel: the former classic panel and its "visible tabs" / "panel layout" settings were removed.
+- **Sidebar panel** — the sidebar entry "EV Assistant" shows the [Glow card](docs/glow-card/CHANGELOG.md) by [deepblue120](https://github.com/deepblue120), maintained in this repository; no Lovelace setup needed. The interface is available in English and German and the font is bundled with the card (no request to Google Fonts). Since 0.99.76 it is the only panel: the former classic panel and its "visible tabs" / "panel layout" settings were removed.
+- **Who sees what** — the panel can be used by every Home Assistant user, so every logged-in user sees the trip log (with start/destination places) and the charge history in it. Backup, restore, reset, the event log and the Glow-card switch are for administrators. Exports are never written to `/config/www` (Home Assistant serves that folder without login); they are downloaded through the logged-in panel.
 - **Multi-vehicle support** — one integration entry per vehicle, with a vehicle switcher in the panel.
 - **Diagnostics & repair issues** — a downloadable redacted state snapshot, plus Repair issues when a source entity goes stale.
 - **Leasing mileage budget, charging cards, and vehicle maintenance tracking** — all fully optional, panel-managed.
@@ -155,6 +156,8 @@ MIT — see [LICENSE](LICENSE).
 ## Credits & Support
 
 Created and maintained by [@weskona](https://github.com/weskona).
+
+The **Glow card** (the panel's interface) was written by [@deepblue120](https://github.com/deepblue120), who keeps developing it in this repository as a contributor; it is licensed under the MIT license (`custom_components/ev_assistant/frontend/LICENSE-glow-card.txt`). The font Outfit bundled in the card is licensed under the SIL Open Font License 1.1 (`OFL-Outfit.txt`). Its history up to v4.0.14 is in [glow-dashboard](https://github.com/deepblue120/glow-dashboard).
 
 The app icon is based on the "ev-station" glyph from Material Design Icons
 (https://pictogrammers.com/library/mdi/), © Pictogrammers, licensed under

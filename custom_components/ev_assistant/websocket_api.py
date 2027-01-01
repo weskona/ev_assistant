@@ -14,6 +14,7 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 
+from . import glow_card
 from .const import DOMAIN
 from .coordinator import EvAssistantCoordinator
 
@@ -44,6 +45,7 @@ async def _handle_evcc_sessions(hass: HomeAssistant, connection, msg) -> None:
 EVENT_LOG_COMMAND_TYPE = "ev_assistant/event_log"
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): EVENT_LOG_COMMAND_TYPE,
     vol.Required("config_entry_id"): str,
@@ -141,6 +143,7 @@ async def _handle_urlaub(hass: HomeAssistant, connection, msg) -> None:
 
 
 def async_register(hass: HomeAssistant) -> None:
+    glow_card.async_register_commands(hass)
     websocket_api.async_register_command(hass, _handle_evcc_sessions)
     websocket_api.async_register_command(hass, _handle_event_log)
     websocket_api.async_register_command(hass, _handle_trips)

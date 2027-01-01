@@ -15,6 +15,7 @@ durch tests/ha/test_data_contract.py festgehalten.
 from __future__ import annotations
 
 import csv
+import io
 import json
 import logging
 import os
@@ -127,86 +128,61 @@ class DataTransfer:
         host.async_set_updated_data(host.data)
         return len(imported)
 
-    async def export_fahrtenbuch(self) -> str:
-        """Exportiert das GESAMTE Fahrtenbuch (chronologisch aufsteigend,
-        inkl. archivierter Fahrten, siehe _async_truncate_lifetime_lists())
-        als CSV nach www/, damit es unter /local/... herunterladbar ist --
-        der Export bleibt dadurch vollstaendig, auch wenn die aktuelle
-        fahrten-Liste laengst gekuerzt wurde."""
+    async def export_fahrtenbuch(self) -> dict:
+        """Das GESAMTE Fahrtenbuch (chronologisch aufsteigend, inkl. archivierter
+        Fahrten, siehe _async_truncate_lifetime_lists()) als CSV-Text.
+
+        Seit 1.1.3-beta.11 wird nichts mehr nach www/ geschrieben: Dateien dort
+        liefert Home Assistant unter /local/ OHNE Anmeldung aus. Der Inhalt
+        kommt als Dienst-Antwort ({"filename", "content"}); die Karte laedt ihn
+        ueber die angemeldete Verbindung herunter."""
         host = self._host
         archiv = await host._load_archive()
         fahrten = archiv.get("fahrten", []) + list(host.data.get("fahrten") or [])
         fahrten.sort(key=lambda r: r.get("start_ts") or 0)
-        path = host.hass.config.path("www", f"ev_assistant_fahrtenbuch_{host.entry.entry_id}.csv")
-        await host.hass.async_add_executor_job(self._write_fahrtenbuch_csv, path, fahrten)
-        filename = os.path.basename(path)
-        en = host._en()
-        await host._persistent_notification(
-            "create",
-            {
-                "notification_id": f"{host._notify_tag}_export",
-                "title": "Trip log exported" if en else "Fahrtenbuch exportiert",
-                "message": (
-                    f"CSV export ready: [{filename}](/local/{filename})" if en
-                    else f"CSV-Export bereit: [{filename}](/local/{filename})"
-                ),
-            },
-        )
-        return path
+        return {
+            "filename": f"ev_assistant_fahrtenbuch_{host.entry.entry_id}.csv",
+            "content": self._fahrtenbuch_csv(fahrten),
+        }
 
     @staticmethod
-    def _write_fahrtenbuch_csv(path: str, fahrten: list[dict]) -> None:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f, delimiter=";")
-            writer.writerow(["Datum", "Start", "Ziel", "km Start", "km Ende", "Strecke (km)"])
-            for t in fahrten:
-                odo_start = t["odo_start"] if t["odo_start"] is not None else ""
-                odo_end = t["odo_end"] if t["odo_end"] is not None else ""
-                writer.writerow([t["datum"], t["start_ort"], t["end_ort"], odo_start, odo_end, t["km"]])
+    def _fahrtenbuch_csv(fahrten: list[dict]) -> str:
+        buf = io.StringIO(newline="")
+        writer = csv.writer(buf, delimiter=";")
+        writer.writerow(["Datum", "Start", "Ziel", "km Start", "km Ende", "Strecke (km)"])
+        for t in fahrten:
+            odo_start = t["odo_start"] if t["odo_start"] is not None else ""
+            odo_end = t["odo_end"] if t["odo_end"] is not None else ""
+            writer.writerow([t["datum"], t["start_ort"], t["end_ort"], odo_start, odo_end, t["km"]])
+        return buf.getvalue()
 
-    async def export_event_log(self) -> str:
-        """Exportiert das Ereignisprotokoll (siehe _log_event()/
-        EVENT_LOG_MAX_AGE_DAYS in const.py) als lesbare Text-Datei nach
-        www/, fuer Bug-Reports -- andere Nutzer koennen die Datei direkt
-        an ein GitHub-Issue anhaengen, ohne dass wir Zugriff auf ihre
-        Instanz brauchen. Bewusst reiner Text statt JSON: soll auf einen
-        Blick lesbar sein, nicht nur maschinell auswertbar. Keine eigene
-        Redaction noetig (anders als diagnostics.py/TO_REDACT_LOCATION):
-        _log_event()-Aufrufer duerfen laut dortigem Docstring ohnehin
-        keine Orte/Tokens in den Text schreiben, nur technische Werte
-        (SoC/kWh/Modus/Entity-IDs)."""
+    async def export_event_log(self) -> dict:
+        """Das Ereignisprotokoll (siehe _log_event()/EVENT_LOG_MAX_AGE_DAYS in
+        const.py) als lesbarer Text, fuer Bug-Reports. Bewusst reiner Text
+        statt JSON. Keine eigene Redaction noetig: _log_event()-Aufrufer
+        duerfen laut dortigem Docstring keine Orte/Tokens in den Text
+        schreiben, nur technische Werte (SoC/kWh/Modus/Entity-IDs).
+        Kommt als Dienst-Antwort statt als Datei in www/ (siehe
+        export_fahrtenbuch())."""
         host = self._host
         log = list(host.data.get("event_log") or [])
-        path = host.hass.config.path("www", f"ev_assistant_event_log_{host.entry.entry_id}.txt")
-        await host.hass.async_add_executor_job(self._write_event_log_txt, path, log)
-        filename = os.path.basename(path)
-        en = host._en()
-        await host._persistent_notification(
-            "create",
-            {
-                "notification_id": f"{host._notify_tag}_event_log_export",
-                "title": "Event log exported" if en else "Ereignisprotokoll exportiert",
-                "message": (
-                    f"Log ready: [{filename}](/local/{filename})" if en
-                    else f"Protokoll bereit: [{filename}](/local/{filename})"
-                ),
-            },
-        )
-        return path
+        return {
+            "filename": f"ev_assistant_event_log_{host.entry.entry_id}.txt",
+            "content": self._event_log_txt(log),
+        }
 
     @staticmethod
-    def _write_event_log_txt(path: str, log: list[dict]) -> None:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            for entry in log:
-                ts_local = dt_util.as_local(dt_util.utc_from_timestamp(entry["ts"]))
-                f.write(f"[{ts_local.strftime('%Y-%m-%d %H:%M:%S')}] {entry['kategorie']}: {entry['text']}\n")
+    def _event_log_txt(log: list[dict]) -> str:
+        lines = []
+        for entry in log:
+            ts_local = dt_util.as_local(dt_util.utc_from_timestamp(entry["ts"]))
+            lines.append(f"[{ts_local.strftime('%Y-%m-%d %H:%M:%S')}] {entry['kategorie']}: {entry['text']}\n")
+        return "".join(lines)
 
-    async def export_backup(self) -> str:
+    async def export_backup(self) -> dict:
         """Exportiert den kompletten persistenten Zustand (coordinator.data --
         Fahrtenbuch, Ladehistorie, Ladekarten, Wartungsplan, alle "seit
-        Einrichtung"-Anker, Event-Log) als JSON-Datei nach www/, zum
+        Einrichtung"-Anker, Event-Log) als JSON-Text, zum
         manuellen Sichern/Wiederherstellen (siehe async_restore_backup()).
         Deterministischer Dateiname (wie async_export_event_log()) -- wird
         bei jedem Aufruf ueberschrieben, eine dauerhafte Historie mehrerer
@@ -226,22 +202,10 @@ class DataTransfer:
         payload["_config_snapshot_readonly"] = {
             "data": dict(host.entry.data), "options": dict(host.entry.options),
         }
-        path = host.hass.config.path("www", f"ev_assistant_backup_{host.entry.entry_id}.json")
-        await host.hass.async_add_executor_job(self._write_backup_json, path, payload)
-        filename = os.path.basename(path)
-        en = host._en()
-        await host._persistent_notification(
-            "create",
-            {
-                "notification_id": f"{host._notify_tag}_backup_export",
-                "title": "Backup exported" if en else "Backup exportiert",
-                "message": (
-                    f"Backup ready: [{filename}](/local/{filename})" if en
-                    else f"Backup bereit: [{filename}](/local/{filename})"
-                ),
-            },
+        content = await host.hass.async_add_executor_job(
+            lambda: json.dumps(payload, ensure_ascii=False, indent=2)
         )
-        return path
+        return {"filename": f"ev_assistant_backup_{host.entry.entry_id}.json", "content": content}
 
     @staticmethod
     def _write_backup_json(path: str, payload: dict) -> None:
@@ -286,8 +250,9 @@ class DataTransfer:
             return False
         restored.pop("_config_snapshot_readonly", None)
 
+        # .storage statt www/: Dateien in www/ liefert HA unter /local/ ohne Anmeldung aus
         pre_restore_path = host.hass.config.path(
-            "www", f"ev_assistant_backup_pre_restore_{host.entry.entry_id}.json"
+            ".storage", f"ev_assistant_backup_pre_restore_{host.entry.entry_id}.json"
         )
         await host.hass.async_add_executor_job(self._write_backup_json, pre_restore_path, dict(host.data))
 
@@ -295,3 +260,30 @@ class DataTransfer:
         await host._save()
         host.hass.async_create_task(host.hass.config_entries.async_reload(host.entry.entry_id))
         return True
+
+
+LEGACY_EXPORT_PREFIXES = (
+    "ev_assistant_backup_", "ev_assistant_fahrtenbuch_", "ev_assistant_event_log_",
+)
+
+
+def move_legacy_public_exports(www_dir: str, target_dir: str) -> list[str]:
+    """Verschiebt Exportdateien frueherer Versionen aus www/ (dort ohne Anmeldung unter
+    /local/ abrufbar) nach target_dir (nicht ausgeliefert). Verschoben statt geloescht:
+    das Backup kann die einzige Sicherung des Nutzers sein. Nur Dateien mit dem
+    Namensmuster der Integration; blockierend (im Executor aufrufen)."""
+    moved: list[str] = []
+    try:
+        names = os.listdir(www_dir)
+    except OSError:
+        return moved
+    for name in names:
+        if not (name.startswith(LEGACY_EXPORT_PREFIXES) and name.endswith((".json", ".csv", ".txt"))):
+            continue
+        try:
+            os.makedirs(target_dir, exist_ok=True)
+            os.replace(os.path.join(www_dir, name), os.path.join(target_dir, name))
+            moved.append(name)
+        except OSError as err:
+            _LOGGER.warning("EV Assistant: alte Exportdatei %s konnte nicht verschoben werden: %s", name, err)
+    return moved

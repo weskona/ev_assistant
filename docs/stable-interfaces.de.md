@@ -40,6 +40,7 @@ Domain `ev_assistant`. Ein angehängtes `?` kennzeichnet ein optionales Feld, al
 | `log_trip` | `start_ort`, `end_ort`, `start_ts?` | stabil |
 | `mark_maintenance_done` | `wartung_id`, `km?`, `datum?` | stabil |
 | `rebuild_departure_profile` | `home_ort?` | stabil |
+| `reconcile_home_sessions` | `apply?` | stabil |
 | `reset_lifetime_kpis` | `home_kwh_since_setup?`, `home_cost_since_setup?`, `km_driven?` | stabil |
 | `restore_backup` | `backup_data` | stabil |
 | `set_evcc_charge_plan` | `target_soc`, `target_time` | stabil |
@@ -215,11 +216,13 @@ Gespeichert im Config-Entry (`data`/`options`). Bestehende Installationen laufen
 
 ## WebSocket-Befehle
 
-Jeder Befehl nimmt `config_entry_id`. Sie sind die Schnittstelle von Panel und Glow-Karte.
+Jeder Befehl nimmt `config_entry_id`, außer `ev_assistant/settings_get` und `ev_assistant/settings_set` (Einstellungen der ganzen Instanz: die Glow-Karte als Dashboard-Karte; `settings_set` nur für Administratoren). Sie sind die Schnittstelle von Panel und Glow-Karte.
 
 - `ev_assistant/charges`
 - `ev_assistant/evcc_sessions`
 - `ev_assistant/event_log`
+- `ev_assistant/settings_get`
+- `ev_assistant/settings_set`
 - `ev_assistant/trips`
 - `ev_assistant/urlaub`
 
