@@ -148,12 +148,18 @@ async def _setup_perioden(hass, sessions, kwh_acc, cost_acc, month_base_kwh, mon
     keys = c._period_keys()
     c.data["kwh_periods"] = {n: {"key": keys[n], "kwh": month_base_kwh} for n in ("month", "year")}
     c.data["cost_periods"] = {n: {"key": keys[n], "cost": month_base_cost} for n in ("month", "year")}
+    # Tag/Woche mit Baseline 0: sonst legt der Abgleich sie neu an und zaehlt Sessions vom
+    # Monatsersten mit, sobald dieser noch in der laufenden Woche/am heutigen Tag liegt
+    # (Test haengt sonst vom Datum ab, z. B. am 1. Januar).
+    for n in ("day", "week"):
+        c.data["kwh_periods"][n] = {"key": keys[n], "kwh": 0.0}
+        c.data["cost_periods"][n] = {"key": keys[n], "cost": 0.0}
     return c
 
 
 async def test_abgleich_bucht_perioden_mit_sessions_des_zeitraums(hass):
     """Issue #126 (mtchecker): alle Sessions im aktuellen Monat -> Monat/Jahr steigen mit."""
-    sessions = [_s_now(5, 20), _s_now(600, 10)]
+    sessions = [_s_now(1, 20), _s_now(2, 10)]
     c = await _setup_perioden(hass, sessions, kwh_acc=10.0, cost_acc=2.5, month_base_kwh=0.0, month_base_cost=0.0)
     preview = await c.async_reconcile_home_sessions(apply=False)
     month = next(r for r in preview["perioden"] if r["periode"] == "month")
@@ -169,7 +175,7 @@ async def test_abgleich_bucht_perioden_mit_sessions_des_zeitraums(hass):
 async def test_nachziehen_nach_frueherem_abgleich_ohne_summe_zu_erhoehen(hass):
     """Beta-2-Abgleich hat die Korrektur aus allen Perioden herausgerechnet: Gesamtsumme
     stimmt (30), Monat zeigt nur 10. Erneuter Lauf zieht die Periode nach, Summe bleibt."""
-    sessions = [_s_now(5, 20), _s_now(600, 10)]
+    sessions = [_s_now(1, 20), _s_now(2, 10)]
     c = await _setup_perioden(hass, sessions, kwh_acc=30.0, cost_acc=7.5, month_base_kwh=20.0, month_base_cost=5.0)
     result = await c.async_reconcile_home_sessions(apply=True)
     assert result["applied"] is True
