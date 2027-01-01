@@ -4,7 +4,7 @@ Alle Änderungen der Karte (`custom_components/ev_assistant/frontend/mg-car-dash
 
 ## Übernahme in dieses Repository
 
-Die Karte entstand im Repository [deepblue120/glow-dashboard](https://github.com/deepblue120/glow-dashboard) (Autor: **deepblue120**, dort die vollständige Geschichte bis v4.0.14) und wurde bis 1.1.3-beta.7 von dort in dieses Repository kopiert. Seit 1.1.3-beta.8 liegt sie hier und wird hier gepflegt, von **deepblue120** und weskona gemeinsam. Der automatische Abgleich entfällt. Beim Übernehmen war die Datei unverändert der Stand v4.0.14. Die Lizenz der Karte (MIT) steht in `custom_components/ev_assistant/frontend/LICENSE-glow-card.txt`, die der eingebetteten Schrift Outfit in `OFL-Outfit.txt`.
+Die Karte entstand im Repository [deepblue120/glow-dashboard](https://github.com/deepblue120/glow-dashboard) (Autor: **deepblue120**, dort die vollständige Geschichte bis v4.0.14) und wurde bis 1.1.3-beta.7 von dort in dieses Repository kopiert. Seit 1.1.3 liegt sie hier und wird hier gepflegt, von **deepblue120** und weskona gemeinsam. Der automatische Abgleich entfällt. Beim Übernehmen war die Datei unverändert der Stand v4.0.14. Die Lizenz der Karte (MIT) steht in `custom_components/ev_assistant/frontend/LICENSE-glow-card.txt`, die der eingebetteten Schrift Outfit in `OFL-Outfit.txt`.
 
 ## [4.1.2]
 

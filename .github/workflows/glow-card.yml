@@ -2,7 +2,7 @@ name: Glow card check
 
 # Die Glow-Karte (custom_components/ev_assistant/frontend/mg-car-dashboard.js) ist Teil dieses
 # Repositories und wird hier gepflegt (Autor: deepblue120, siehe docs/glow-card/CHANGELOG.md).
-# Seit 1.1.3-beta.8 gibt es keinen Abgleich mit glow-dashboard mehr. Diese Pruefung sichert die Datei:
+# Seit 1.1.3 gibt es keinen Abgleich mit glow-dashboard mehr. Diese Pruefung sichert die Datei:
 # gueltiges JavaScript und alle Texte uebersetzt.
 
 on:
