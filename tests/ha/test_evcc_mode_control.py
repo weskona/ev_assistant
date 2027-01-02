@@ -3505,3 +3505,42 @@ async def test_bedarf_von_morgen_zaehlt_am_abend(hass, coordinators):
     targets = await _targets_zur_tageszeit(hass, coordinators, "morgen_abend", True, 20)
     assert targets["min_kwh"] == 24.0
     assert targets["target_kwh"] == 24.0
+
+
+async def test_jahres_baseline_wird_nicht_von_woche_im_vorjahr_gesenkt(hass, coordinators):
+    """Issue #126 (mtchecker): am 02.01.2027 beginnt die ISO-Woche 2026-W53 schon am
+    28.12.2026. Ihre niedrigere Baseline darf die des Jahres (ab 01.01.) nicht herunterziehen."""
+    from custom_components.ev_assistant.coordinator import EvAssistantCoordinator
+
+    periods = {
+        "year": {"key": "2027", "kwh": 120.0},
+        "month": {"key": "2027-01", "kwh": 120.0},
+        "week": {"key": "2026-W53", "kwh": 100.0},  # Mo 28.12.2026
+        "day": {"key": "2027-01-02", "kwh": 130.0},
+    }
+    result = EvAssistantCoordinator._discard_inconsistent_period_baselines(periods, "kwh")
+    assert result["year"]["kwh"] == 120.0
+    assert set(result) == {"year", "month", "week", "day"}
+
+
+async def test_jahres_baseline_reparatur_nach_zu_tiefem_wert(hass, coordinators):
+    """Die schon auf die Wochen-Baseline abgesenkte Jahres-Baseline wird auf die des
+    Monats (gleicher Starttag 01.01.) zurueckgesetzt."""
+    from custom_components.ev_assistant.coordinator import EvAssistantCoordinator
+
+    periods = {
+        "year": {"key": "2027", "kwh": 100.0},   # zu tief (= Wochen-Baseline)
+        "month": {"key": "2027-01", "kwh": 120.0},
+        "week": {"key": "2026-W53", "kwh": 100.0},
+        "day": {"key": "2027-01-02", "kwh": 130.0},
+    }
+    result = EvAssistantCoordinator._discard_inconsistent_period_baselines(periods, "kwh")
+    assert result["year"]["kwh"] == 120.0
+    # Am 15.03. (Monat beginnt nicht am 01.01.) bleibt das Jahr unangetastet.
+    normal = {
+        "year": {"key": "2027", "kwh": 50.0},
+        "month": {"key": "2027-03", "kwh": 90.0},
+        "week": {"key": "2027-W11", "kwh": 95.0},
+        "day": {"key": "2027-03-15", "kwh": 99.0},
+    }
+    assert EvAssistantCoordinator._discard_inconsistent_period_baselines(normal, "kwh")["year"]["kwh"] == 50.0

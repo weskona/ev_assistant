@@ -3576,16 +3576,33 @@ class EvAssistantCoordinator(DataUpdateCoordinator):
         # die korrekten Monats-/Wochen-/Tageseintraege zu loeschen -- das Jahr
         # beginnt vor allen anderen Perioden, seine Baseline kann nie hoeher sein.
         year = result.get("year")
-        later = [
-            e[field] for p in ("month", "week", "day")
-            if isinstance((e := result.get(p)), dict)
-            and isinstance(e.get(field), (int, float)) and not isinstance(e.get(field), bool)
-        ]
+        year_start = period_start_date("year", year.get("key", "")) if isinstance(year, dict) else None
+        later = []
+        same_start = []
+        for p in ("month", "week", "day"):
+            e = result.get(p)
+            if not (isinstance(e, dict) and isinstance(e.get(field), (int, float)) and not isinstance(e.get(field), bool)):
+                continue
+            start = period_start_date(p, e.get("key", ""))
+            # Nur Perioden, die NICHT vor dem Jahr begonnen haben: eine Woche, die
+            # noch im Vorjahr startet (Jahreswechsel, z. B. 2026-W53 ab 28.12.),
+            # hat zu Recht eine niedrigere Baseline und darf das Jahr nicht
+            # herunterziehen (Issue #126, mtchecker).
+            if year_start is not None and start is not None and start < year_start:
+                continue
+            later.append(e[field])
+            if start is not None and start == year_start:
+                same_start.append(e[field])
         if (
             isinstance(year, dict) and isinstance(year.get(field), (int, float))
             and later and year[field] > min(later)
         ):
-            result["year"] = dict(year, **{field: min(later)})
+            result["year"] = year = dict(year, **{field: min(later)})
+        # Reparatur einer schon zu tief gesetzten Jahres-Baseline: beginnt eine
+        # Periode am selben Tag wie das Jahr (Monat am 1. Januar), haben beide
+        # dieselbe Baseline -- der Rollover setzt sie im selben Schritt.
+        if isinstance(year, dict) and isinstance(year.get(field), (int, float)) and same_start and year[field] < max(same_start):
+            result["year"] = dict(year, **{field: max(same_start)})
         dated = []
         for period in cls._PERIOD_ORDER_ASCENDING:
             entry = result.get(period)

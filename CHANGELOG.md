@@ -2,6 +2,12 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
+## [1.1.4] - 2027-01-02
+
+### Fixed
+
+- **Year values wrong at the turn of the year.** The ISO week that contains 1 January can begin in the previous year (2026-W53 began on 28 December). Its lower baseline pulled the baseline of the year down, so the year values (energy and cost) matched the week values instead of the month values until the end of the week. The consistency check now ignores periods that began before the year, and an already lowered year baseline is set back to the month's baseline (both begin on 1 January) on the next update. Reported by mtchecker in issue #126.
+
 ## [1.1.3] - 2026-12-30
 
 Summary of the betas 1.1.3-beta.1 to beta.11.
