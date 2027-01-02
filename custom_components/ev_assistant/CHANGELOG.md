@@ -2,7 +2,7 @@
 
 All notable changes to the EV Assistant integration. Format inspired by [Keep a Changelog](https://keepachangelog.com/), versioning in `manifest.json`.
 
-## [1.1.4-beta.1] - 2027-01-02
+## [1.1.4] - 2027-01-02
 
 ### Fixed
 
